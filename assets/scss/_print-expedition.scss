@@ -150,6 +150,17 @@ body.template-workshop {
       h3 { color: var(--ribbon); }
     }
     &:focus-visible { outline-color: #fff1c6; }
+
+    @media (hover: hover) and (pointer: fine) {
+      .wk-card-image > img, &:hover .wk-card-image > img {
+        transform: none;
+        transition: none;
+      }
+      @media (prefers-reduced-motion: no-preference) {
+        transition: scale .22s linear;
+        &:hover { scale: 1.025; }
+      }
+    }
   }
 
   .wk-stage > model-viewer[data-topic-model] { background: radial-gradient(ellipse at 50% 42%, #596367, #3a4449 73%); }
