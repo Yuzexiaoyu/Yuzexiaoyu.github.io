@@ -86,24 +86,87 @@ section.home-article-list > article .article-image {
   background-color: var(--card-separator-color);
 }
 
-section.home-article-list > .home-pinned-card {
+section.home-article-list > .home-workshop-card {
+  min-height: 248px;
+
   .article-image {
-    z-index: 1;
+    position: absolute;
+    inset: 0;
+    height: auto;
     container-type: inline-size;
-    background: radial-gradient(ellipse at 50% 18%, #393454, #161729 76%);
+    background: #243d91;
+    transform: none;
   }
-  .article-image img { object-position: center 34%; }
-  @container (min-width: 400px) {
-    .article-image img {
-      max-width: 396px;
-      margin-inline: auto;
-      mask-image: linear-gradient(90deg, transparent, #000 14%, #000 86%, transparent);
-    }
+
+  .article-image::after { content: none; }
+
+  .article-image img {
+    object-position: right 32%;
+    transition: transform .55s ease;
   }
-  .article-details { position: static; }
-  .article-title a::after { content: ""; position: absolute; inset: 0; }
-  &:focus-within { outline: 2px solid currentColor; outline-offset: -2px; }
-  &:hover .article-image img { transform: scale(1.035); }
+
+  .home-workshop-link::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    z-index: 1;
+    background:
+      radial-gradient(ellipse at top left, rgba(12, 23, 78, .62), transparent 56%),
+      radial-gradient(ellipse at bottom right, rgba(12, 23, 78, .64), transparent 40%);
+    pointer-events: none;
+  }
+
+  .home-workshop-link:focus-visible {
+    outline: 2px solid #fff3dc;
+    outline-offset: -4px;
+  }
+
+  .home-workshop-title {
+    position: absolute;
+    z-index: 2;
+    inset: clamp(13px, 5.6cqi, 34px) 6% auto;
+    margin: 0;
+    color: #fff3dc;
+    font-family: "Songti SC", "Noto Serif CJK SC", SimSun, serif;
+    font-size: clamp(16px, 5.7cqi, 32px);
+    font-weight: 700;
+    line-height: 1.2;
+    letter-spacing: .16em;
+    text-shadow: 0 1px 4px rgba(12, 23, 78, .55);
+  }
+
+  .home-workshop-title-name,
+  .home-workshop-title-emphasis { display: block; }
+
+  .home-workshop-title-emphasis {
+    margin-block-start: .2em;
+    margin-inline-start: .65em;
+  }
+
+  .home-workshop-cta {
+    position: absolute;
+    z-index: 2;
+    inset: auto 6% 8% auto;
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    padding: 6px 11px;
+    border: 1px solid rgba(255, 243, 220, .54);
+    border-radius: 999px;
+    color: #fff3dc;
+    font-size: 12px;
+    font-weight: 650;
+    line-height: 1.15;
+    white-space: nowrap;
+  }
+
+  @media (hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference) {
+    &:hover .article-image img { transform: scale(1.035); }
+  }
+
+  @media (hover: none), (pointer: coarse), (prefers-reduced-motion: reduce) {
+    &:hover .article-image img { transform: none; }
+  }
 }
 
 @keyframes articleReveal {

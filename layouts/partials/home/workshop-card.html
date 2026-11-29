@@ -1,0 +1,17 @@
+{{- $title := .Page.Title -}}
+{{- $name := strings.TrimSuffix "工坊" $title -}}
+<article class="has-image home-pinned-card home-workshop-card">
+    <div class="article-image">
+        <a class="home-workshop-link" href="{{ .Page.RelPermalink }}" aria-label="进入{{ $title }}">
+            <img src="{{ .Image.Permalink }}" width="{{ .Image.Width }}" height="{{ .Image.Height }}" alt="" loading="lazy" decoding="async">
+            <h2 class="home-workshop-title">
+                {{- if and $name (ne $name $title) -}}
+                    <span class="home-workshop-title-name">{{ $name }}</span><span class="home-workshop-title-emphasis">工坊</span>
+                {{- else -}}
+                    {{ $title }}
+                {{- end -}}
+            </h2>
+            <span class="home-workshop-cta">进入工坊 <span aria-hidden="true">→</span></span>
+        </a>
+    </div>
+</article>

@@ -298,8 +298,30 @@ body.home-page .m-home-subtitle {
   overflow-wrap: anywhere;
 }
 
-body.home-page section.home-article-list > .home-pinned-card .m-home-overlay {
-  background: linear-gradient(180deg, transparent 45%, rgba(3, 7, 14, .18) 63%, rgba(3, 7, 14, .95) 100%);
+body.home-page section.home-article-list > .home-workshop-card {
+  .article-image img {
+    object-position: right center;
+  }
+
+  &:hover .article-image img { transform: none; }
+
+  .home-workshop-title {
+    inset: 7% 7% auto;
+    font-size: clamp(10px, 7.5cqi, 20px);
+  }
+
+  .home-workshop-cta {
+    inset: auto 7% 7% auto;
+    gap: 5px;
+    padding: 0;
+    border: 0;
+    font-size: clamp(10px, 6.3cqi, 13px);
+  }
+
+  @media (orientation: landscape) and (max-height: 500px) {
+    .article-image img { object-position: right 32%; }
+    .home-workshop-title { font-size: clamp(11px, 5.7cqi, 18px); }
+  }
 }
 
 body.home-page .m-home-title {

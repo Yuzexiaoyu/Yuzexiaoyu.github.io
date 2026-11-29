@@ -1,4 +1,7 @@
 {{ $image := partial "helper/image" (dict "Image" .Params.image "Resources" .Resources) }}
+{{ if and $image .Params.homePinned (eq .Layout "print-catalog") }}
+    {{ partial "home/workshop-card.html" (dict "Page" . "Image" $image) }}
+{{ else }}
 <article class="{{ if $image }}has-image{{ end }}{{ if .Params.homePinned }} home-pinned-card{{ end }}">
     {{ partial "article/components/header" (dict "Page" . "IsList" true) }}
     <div class="m-home-overlay" style="display:none">
@@ -10,3 +13,4 @@
         </div>{{ end }}
     </div>
 </article>
+{{ end }}
