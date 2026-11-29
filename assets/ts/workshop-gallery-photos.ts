@@ -1,12 +1,13 @@
-import {canPreload, cancelPreloadOnPause} from './preload-policy';
+import {canPreload, connection} from './preload-policy';
 import type {Asset} from './workshop-shared';
-
-const MAX_PRELOAD_PHOTO_BYTES = 1024 * 1024;
 
 export function bindGalleryPhotos(stage: HTMLImageElement, status: HTMLElement, photos: Asset[],
                                   signal: AbortSignal, visible: (index: number) => boolean) {
-  const loaded = new Map<string, HTMLImageElement>();
+  // Retain completed gallery images until the detail is closed so switching back
+  // or changing color reuses the same fetch. The initial cover belongs to stage.
+  const loaded = new Map<string, HTMLImageElement | null>();
   const loading = new Map<string, {photo: HTMLImageElement; ready: Promise<void>}>();
+  const unavailable = new Set<string>();
   let timer: number | undefined;
   let selection = 0;
   let selectedIndex = -1;
@@ -26,19 +27,45 @@ export function bindGalleryPhotos(stage: HTMLImageElement, status: HTMLElement, 
     const ready = photo.decode().then(() => {
       if (loading.get(url)?.photo !== photo) return;
       loaded.set(url, photo);
-      if (loaded.size > 6) loaded.delete(loaded.keys().next().value!);
+      unavailable.delete(url);
+    }).catch(error => {
+      if (loading.get(url)?.photo === photo) unavailable.add(url);
+      throw error;
     }).finally(() => {
-      if (loading.get(url)?.photo === photo) loading.delete(url);
+      if (loading.get(url)?.photo === photo) {
+        loading.delete(url);
+        fillQueue();
+      }
     });
     loading.set(url, {photo, ready});
     return ready;
   }
 
-  function discardRequests(keep?: string, onlySpeculative = false) {
+  function discardRequests(onlyBackground: boolean) {
     for (const [url, {photo}] of loading) {
-      if (url === keep || (onlySpeculative && photo.fetchPriority !== 'low')) continue;
+      if (onlyBackground && photo.fetchPriority !== 'low') continue;
       loading.delete(url);
       photo.removeAttribute('src');
+    }
+  }
+
+  function fillQueue() {
+    if (signal.aborted) return;
+    if (document.hidden || navigator.onLine === false) {
+      discardRequests(true);
+      return;
+    }
+    const cover = stage.getAttribute('src');
+    if (cover && stage.complete && stage.naturalWidth && !loaded.has(cover)) loaded.set(cover, null);
+    const limit = canPreload() ? 2 : 1;
+    const coverInFlight = Number(!!cover && !stage.complete && !loading.has(cover));
+    for (const sameColor of [true, false]) {
+      for (const [index, photo] of photos.entries()) {
+        if (loading.size + coverInFlight >= limit) return;
+        const url = photo.url;
+        if (visible(index) !== sameColor || !url || url === cover || loaded.has(url) || loading.has(url) || unavailable.has(url)) continue;
+        void request(url, 'low').catch(() => {});
+      }
     }
   }
 
@@ -59,9 +86,10 @@ export function bindGalleryPhotos(stage: HTMLImageElement, status: HTMLElement, 
 
   function hide() {
     selection++;
+    const current = loading.get(photos[selectedIndex]?.url ?? '');
+    if (current) current.photo.fetchPriority = 'low';
     selectedIndex = -1;
     pending = failed = false;
-    discardRequests();
     window.clearTimeout(timer);
     status.hidden = true;
   }
@@ -69,7 +97,8 @@ export function bindGalleryPhotos(stage: HTMLImageElement, status: HTMLElement, 
   async function select(index: number) {
     const url = photos[index]?.url;
     if (!url || (selectedIndex === index && pending)) return;
-    if (selectedIndex !== index) discardRequests(url);
+    const previous = loading.get(photos[selectedIndex]?.url ?? '');
+    if (previous && selectedIndex !== index) previous.photo.fetchPriority = 'low';
     selectedIndex = index;
     const current = ++selection;
     const isCurrent = () => current === selection && !signal.aborted;
@@ -98,16 +127,19 @@ export function bindGalleryPhotos(stage: HTMLImageElement, status: HTMLElement, 
       }
       return;
     }
-    if (!isCurrent() || stage.hidden || !canPreload() || !visible(index)) return;
-    const next = photos.find((_, candidate) => candidate > index && visible(candidate));
-    if (next?.url && next.size <= MAX_PRELOAD_PHOTO_BYTES && !loaded.has(next.url) && !loading.has(next.url)) {
-      void request(next.url, 'low').catch(() => {});
-    }
+    if (isCurrent()) fillQueue();
   }
 
   stage.addEventListener('load', updateStatus, {signal});
   stage.addEventListener('error', updateStatus, {signal});
-  cancelPreloadOnPause(() => discardRequests(undefined, true), signal);
-  signal.addEventListener('abort', () => { hide(); loaded.clear(); }, {once: true});
+  stage.addEventListener('load', fillQueue, {signal});
+  stage.addEventListener('error', fillQueue, {signal});
+  document.addEventListener('visibilitychange', fillQueue, {signal});
+  connection?.addEventListener('change', fillQueue, {signal});
+  window.addEventListener('offline', fillQueue, {signal});
+  window.addEventListener('online', () => { unavailable.clear(); fillQueue(); }, {signal});
+  signal.addEventListener('abort', () => { hide(); discardRequests(false); loaded.clear(); }, {once: true});
+  // Let the detail renderer apply the initial color and select its cover first.
+  queueMicrotask(fillQueue);
   return {updateStatus, select, hide};
 }

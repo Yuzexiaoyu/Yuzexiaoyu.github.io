@@ -17,6 +17,18 @@ async function playing(page, suffix) {
   },suffix,{timeout:15000});
 }
 
+async function visiblePhoto(scope, expectedUrl) {
+  const photo = scope.locator('[data-stage-image]');
+  await photo.waitFor({state:'visible'});
+  const handle = await photo.elementHandle();
+  await scope.page().waitForFunction(image => image.complete && image.naturalWidth > 0 &&
+    image.checkVisibility({checkOpacity:true, checkVisibilityCSS:true}), handle);
+  assert.equal(await photo.evaluate(async image => {
+    await image.decode();
+    return new URL(image.currentSrc).pathname;
+  }), new URL(expectedUrl, base).pathname);
+}
+
 async function dragTouch(page, from, to) {
   const cdp = await page.context().newCDPSession(page);
   try {
@@ -331,7 +343,7 @@ test('topic cards and details stay over the playing video on desktop and mobile'
         const material=section.querySelector('.wk-material');
         return getComputedStyle(material).borderTopWidth==='0px'&&material.getBoundingClientRect().top>=palette.getBoundingClientRect().bottom;
       }));
-      assert.equal(await panel.locator('[data-stage-image]').getAttribute('src'), cover);
+      await visiblePhoto(panel, cover);
       for (const card of await cards.all()) assert.equal(await card.isVisible(), false);
       assert.deepEqual(await wallpaper.boundingBox(), videoBounds);
       if (desktop) {
@@ -402,6 +414,77 @@ test('topic cards and details stay over the playing video on desktop and mobile'
     } finally { await page.close(); }
   }
 });
+
+for (const [name, device, effectiveType, limit] of [
+  ['desktop', devices['Desktop Chrome'], '4g', 2],
+  ['mobile', devices['Pixel 7'], '3g', 1],
+]) {
+  test(`${name} item detail automatically loads every color photo behind the visible cover`, async () => {
+    const page = await browser.newPage(device);
+    page.setDefaultTimeout(10000);
+    let release;
+    const held = new Promise(resolve => { release = resolve; });
+    try {
+      await page.addInitScript(type => Object.defineProperty(navigator.connection,'effectiveType',{get:()=>type}), effectiveType);
+      const visits = [];
+      page.on('request', request => { if (request.resourceType() === 'image') visits.push(new URL(request.url()).pathname); });
+      await page.goto(base+'/prints/');
+      const listed = page.locator('[data-catalog-entries] [data-workshop-item]').first();
+      await listed.waitFor();
+      const detail = new URL(await listed.getAttribute('href'),base);
+      const staticCatalog = await page.locator('[data-workshop-source]').getAttribute('data-workshop-source') === 'static';
+      const response = await page.request.get(base+(staticCatalog?'/workshop/catalog.json':'/api/catalog'));
+      const entry = (await response.json()).entries.find(item => item.id === detail.searchParams.get('id'));
+      const gallery = new Set(entry.images.map(photo => new URL(photo.url,base).pathname));
+      const lead = new URL(entry.images[0].url,base).pathname;
+      assert.deepEqual(visits.filter(path => gallery.has(path) && path !== lead), []);
+
+      const color = entry.colors.find(color => {
+        const preview = entry.color_previews[color.id];
+        return preview.image_ids.length >= 2 && !preview.video_ids.length && !preview.image_ids.includes(entry.images[0].id);
+      });
+      const selected = entry.images.filter(photo => entry.color_previews[color.id].image_ids.includes(photo.id));
+      const first = new URL(selected[0].url,base).pathname;
+      detail.searchParams.set('color', color.id);
+
+      const seen = [];
+      const completed = new Set();
+      let inFlight = 0, peakWhileHeld = 0;
+      page.on('requestfinished', request => {
+        const path = new URL(request.url()).pathname;
+        if (gallery.has(path)) completed.add(path);
+      });
+      await page.route(url => gallery.has(url.pathname), async route => {
+        const path = new URL(route.request().url()).pathname;
+        seen.push(path);
+        if (path !== first) {
+          peakWhileHeld = Math.max(peakWhileHeld, ++inFlight);
+          await held;
+          inFlight--;
+        }
+        await route.continue().catch(() => {});
+      });
+      const waitForBackground = page.waitForRequest(request => {
+        const path = new URL(request.url()).pathname;
+        return path !== first && gallery.has(path);
+      });
+      await Promise.all([waitForBackground, page.goto(detail.href, {waitUntil:'domcontentloaded'})]);
+      await visiblePhoto(page.locator('[data-workshop="detail"]'),first);
+      assert.equal(await page.locator('[data-add-cart]').isEnabled(), true);
+      assert.ok(peakWhileHeld >= 1 && peakWhileHeld <= limit, `unexpected gallery concurrency: ${peakWhileHeld}`);
+      const finished = Promise.all([...gallery].filter(path => !completed.has(path)).map(path =>
+        page.waitForEvent('requestfinished', {predicate:request => new URL(request.url()).pathname === path, timeout:10000})));
+      release();
+      await finished;
+      assert.equal(completed.size, gallery.size);
+      assert.equal(seen.length, gallery.size, 'Each photo should be requested once');
+      assert.deepEqual(new Set(seen),gallery);
+    } finally {
+      release();
+      await page.close();
+    }
+  });
+}
 
 test('the workshop lists one Malorian card and its detail has no link to the other record', async () => {
   const page = await browser.newPage();

@@ -4,11 +4,15 @@ import {Entry, Settings, abortError, escapeHTML as e, money, setStatus, workPric
 
 type CartSelection = {id: string; name: string; colorId?: string; infill?: number};
 type CartPreview = {name: string; color: string; infill: number | null; material: string; price: number | null; cover: string | null};
-type CartLine = CartSelection & {quantity: number; preview?: CartPreview};
+type CartLine = CartSelection & {quantity: number; preview?: CartPreview; needsQuote?: boolean; quotedAt?: number};
+type Catalog = {entries: Entry[]};
 const storageKey = 'workshop-cart-v1';
+const quotesUpdated = 'workshop-cart-quotes-updated';
 const maxQuantity = 99;
 let memory: CartLine[] = [];
 let memoryOnly = false;
+let quoteRequest: Promise<Entry[]> | undefined;
+let quoteGeneration = 0;
 
 function sameSelection(a: CartSelection, b: CartSelection) {
   return a.id === b.id && a.colorId === b.colorId && a.infill === b.infill;
@@ -69,6 +73,46 @@ function getLineDetails(line: CartSelection, entry?: Entry): CartPreview {
   };
 }
 
+function updatePreviews(entries: Entry[], checkedAt?: number, migrateCovers = false) {
+  const catalog = new Map(entries.map(entry => [entry.id, entry]));
+  const now = performance.timeOrigin + performance.now();
+  const saved = readCart();
+  const prepared = saved.map(line => {
+    const entry = catalog.get(line.id);
+    if (checkedAt === undefined && line.preview) {
+      const cover = entry?.images[0]?.url ?? null;
+      if (!migrateCovers || !entry || cover === line.preview.cover) return line;
+      return {...line, preview: {...line.preview, cover}};
+    }
+    if (checkedAt !== undefined && line.quotedAt !== undefined && line.quotedAt > checkedAt && line.quotedAt <= now) return line;
+    const updated = {...line, preview: getLineDetails(line, entry)};
+    if (checkedAt !== undefined) {
+      updated.quotedAt = checkedAt;
+      delete updated.needsQuote;
+    }
+    return updated;
+  });
+  if (prepared.some((line, index) => line !== saved[index])) saveCart(prepared);
+  return prepared;
+}
+
+function checkCartPrices(force = false): Promise<Entry[]> {
+  if (quoteRequest && !force) return quoteRequest;
+  const generation = ++quoteGeneration;
+  const started = performance.timeOrigin + performance.now();
+  // This request belongs to the saved cart, so it can finish after a Swup visit.
+  quoteRequest = api<Catalog>('/api/catalog', undefined, true).then(({entries}) => {
+    if (generation === quoteGeneration) {
+      updatePreviews(entries, started);
+      window.dispatchEvent(new Event(quotesUpdated));
+    }
+    return entries;
+  }).finally(() => {
+    if (generation === quoteGeneration) quoteRequest = undefined;
+  });
+  return quoteRequest;
+}
+
 export function bindWorkshopCart(root: HTMLElement, signal: AbortSignal, openContact: OpenContact) {
   const dialog = root.querySelector<HTMLDialogElement>('[data-cart]')!;
   const close = dialog.querySelector<HTMLButtonElement>('[data-close-cart]')!;
@@ -81,11 +125,9 @@ export function bindWorkshopCart(root: HTMLElement, signal: AbortSignal, openCon
   const checkout = dialog.querySelector<HTMLButtonElement>('[data-cart-checkout]')!;
   const trigger = root.querySelector<HTMLButtonElement>('[data-open-cart]')!;
   const badge = trigger.querySelector<HTMLElement>('[data-cart-count]')!;
-  const mobile = document.documentElement.dataset.ui === 'mobile';
   const publicCatalog = root.dataset.workshopSource === 'static';
   let lines = readCart();
-  let awaitingPublicCovers = mobile && publicCatalog && lines.length > 0;
-  let entries: Map<string | undefined, Entry> | undefined;
+  let awaitingPublicCovers = publicCatalog && lines.length > 0;
   let request: AbortController | undefined;
   let renderedLines = '';
   let failed = false;
@@ -141,8 +183,8 @@ export function bindWorkshopCart(root: HTMLElement, signal: AbortSignal, openCon
     });
   }
 
-  const getItems = () => lines.map(line => {
-    const preview = mobile ? line.preview : entries && getLineDetails(line, entries.get(line.id));
+  const getItems = (catalog?: Map<string | undefined, Entry>) => lines.map(line => {
+    const preview = catalog ? getLineDetails(line, catalog.get(line.id)) : line.preview;
     return {...(preview ?? getLineDetails(line)), hasPreview: preview !== undefined, quantity: line.quantity};
   });
   const sum = (items: ReturnType<typeof getItems>) =>
@@ -153,21 +195,20 @@ export function bindWorkshopCart(root: HTMLElement, signal: AbortSignal, openCon
     badge.hidden = !count;
     badge.textContent = count > 99 ? '99+' : String(count);
     trigger.setAttribute('aria-label', count ? `购物车，${count} 件` : '购物车');
-    if (!mobile && !dialog.open) return;
     const items = getItems();
     const unavailable = items.some(item => item.hasPreview && item.price == null);
     const hasPrices = count > 0 && items.every(item => item.hasPreview) && !unavailable;
     empty.hidden = !!count;
     list.hidden = footer.hidden = !count;
     retry.hidden = !failed;
-    checkout.disabled = !count || !!request || (!mobile && !hasPrices) || unavailable || failed;
+    checkout.disabled = !count || !!request || unavailable || failed;
     const subtotal = money(sum(items));
     dialog.style.setProperty('--wk-cart-amount-chars', String(subtotal.length));
     total.textContent = hasPrices ? subtotal : '—';
     const markup = items.map((item, index) => {
       const specs = [item.color, item.material, item.infill == null ? '' : `${item.infill}% 填充`].filter(Boolean);
       return `<li class="wk-cart-line" data-cart-line="${index}">
-        <div class="wk-cart-cover"><img alt=""${mobile ? '' : ' loading="lazy"'} decoding="async" hidden></div>
+        <div class="wk-cart-cover"><img alt="" decoding="async" hidden></div>
         <div class="wk-cart-item"><strong>${e(item.name)}</strong>
           ${specs.length ? `<p>${e(specs.join(' · '))}</p>` : ''}
           ${item.price == null && item.hasPreview ? '<p class="wk-cart-unavailable">已下架或规格不可用，请移除后重新选择。</p>' : ''}
@@ -195,21 +236,6 @@ export function bindWorkshopCart(root: HTMLElement, signal: AbortSignal, openCon
     });
   }
 
-  function savePreviews(catalog: Map<string | undefined, Entry>, preserveQuotes = false) {
-    const saved = readCart();
-    const prepared = saved.map(line => {
-      const entry = catalog.get(line.id);
-      if (preserveQuotes && line.preview) {
-        const cover = entry?.images[0]?.url ?? null;
-        if (!publicCatalog || !entry || cover === line.preview.cover) return line;
-        return {...line, preview: {...line.preview, cover}};
-      }
-      return {...line, preview: getLineDetails(line, entry)};
-    });
-    if (prepared.some((line, index) => line !== saved[index])) saveCart(prepared);
-    return prepared;
-  }
-
   async function refresh(forContact = false) {
     request?.abort();
     const current = new AbortController();
@@ -218,14 +244,12 @@ export function bindWorkshopCart(root: HTMLElement, signal: AbortSignal, openCon
     setStatus(feedback, '正在核对报价…');
     render();
     try {
-      const catalog = api<{entries: Entry[]}>('/api/catalog', current.signal, true);
-      const [latest, settings] = await Promise.all([
-        catalog, forContact ? api<Settings>('/api/settings', current.signal) : undefined,
+      const [entries, settings] = await Promise.all([
+        checkCartPrices(true), forContact ? api<Settings>('/api/settings', current.signal) : undefined,
       ]);
       if (current.signal.aborted) return;
-      entries = new Map(latest.entries.map(entry => [entry.id, entry]));
-      if (mobile) lines = savePreviews(entries);
-      const items = getItems();
+      lines = readCart();
+      const items = getItems(new Map(entries.map(entry => [entry.id, entry])));
       const unavailable = items.some(item => item.price == null);
       setStatus(feedback, unavailable ? '请先移除不可用的商品。' : '', unavailable);
       if (settings && items.length && !unavailable) {
@@ -243,7 +267,6 @@ export function bindWorkshopCart(root: HTMLElement, signal: AbortSignal, openCon
     } catch (error) {
       if (!current.signal.aborted && !abortError(error)) {
         failed = true;
-        entries = undefined;
         setStatus(feedback, '暂时无法获取报价，请重试。', true);
       }
     } finally {
@@ -257,20 +280,15 @@ export function bindWorkshopCart(root: HTMLElement, signal: AbortSignal, openCon
   function sync() {
     lines = readCart();
     render();
-    if (!mobile && dialog.open && lines.length && !entries && !request && !failed) void refresh();
   }
+  window.addEventListener(quotesUpdated, () => {
+    awaitingPublicCovers = false;
+    sync();
+  }, {signal});
   trigger.hidden = false;
   trigger.addEventListener('click', () => {
-    entries = undefined;
-    failed = false;
-    setStatus(feedback, '');
-    if (mobile) {
-      sync();
-      dialog.showModal();
-    } else {
-      dialog.showModal();
-      sync();
-    }
+    sync();
+    dialog.showModal();
   }, {signal});
   close.addEventListener('click', () => dialog.close(), {signal});
   dialog.addEventListener('click', event => {
@@ -278,7 +296,13 @@ export function bindWorkshopCart(root: HTMLElement, signal: AbortSignal, openCon
     const bounds = dialog.getBoundingClientRect();
     if (event.clientX < bounds.left || event.clientX > bounds.right || event.clientY < bounds.top || event.clientY > bounds.bottom) dialog.close();
   }, {signal});
-  const cancelRequest = () => { request?.abort(); request = undefined; };
+  const cancelRequest = () => {
+    if (!request) return;
+    request.abort();
+    request = undefined;
+    setStatus(feedback, '');
+    render();
+  };
   dialog.addEventListener('close', () => { if (!dialog.open) cancelRequest(); }, {signal});
   signal.addEventListener('abort', cancelRequest, {once: true});
   signal.addEventListener('abort', () => landing?.cancel(), {once: true});
@@ -309,16 +333,20 @@ export function bindWorkshopCart(root: HTMLElement, signal: AbortSignal, openCon
   retry.addEventListener('click', () => void refresh(), {signal});
   checkout.addEventListener('click', () => void refresh(true), {signal});
   render();
-  if (awaitingPublicCovers || (mobile && lines.some(line => !line.preview))) {
-    // The public page and cart share one catalog request. Keep saved prices until checkout.
-    void api<{entries: Entry[]}>('/api/catalog', signal).then(({entries: initial}) => {
-      if (signal.aborted) return;
-      const prepared = savePreviews(entries ?? new Map(initial.map(entry => [entry.id, entry])), true);
-      if (publicCatalog || !dialog.open) lines = prepared;
+  if (lines.some(line => line.needsQuote)) {
+    // A full reload can interrupt an add-time check. Resume it on page entry.
+    void checkCartPrices().catch(() => {
+      if (!signal.aborted) { awaitingPublicCovers = false; sync(); }
+    });
+  } else if (awaitingPublicCovers || lines.some(line => !line.preview)) {
+    const generation = quoteGeneration;
+    // Migrate old covers and lines without previews from the page's existing catalog.
+    void api<Catalog>('/api/catalog', signal).then(({entries}) => {
+      if (!signal.aborted && generation === quoteGeneration) updatePreviews(entries, undefined, publicCatalog);
     }).catch(() => {}).finally(() => {
       if (signal.aborted) return;
       awaitingPublicCovers = false;
-      render();
+      sync();
     });
   }
 
@@ -329,10 +357,15 @@ export function bindWorkshopCart(root: HTMLElement, signal: AbortSignal, openCon
     const preview = getLineDetails(selection, entry);
     if (existing) {
       existing.quantity++;
-      existing.preview = preview;
-    } else lines.push({...selection, quantity: 1, preview});
+      existing.preview ??= preview;
+      existing.needsQuote = true;
+    } else lines.push({...selection, quantity: 1, preview, needsQuote: true});
     saveCart(lines);
+    failed = false;
+    setStatus(feedback, '');
     render();
+    // Keep the optimistic snapshot visible if offline. The next check can retry it.
+    void checkCartPrices().catch(() => {});
     flyToCart(event, detailSignal);
     return true;
   };
