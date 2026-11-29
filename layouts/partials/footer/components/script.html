@@ -9,7 +9,7 @@
 {{- end -}}
 
 <script src="/lib/Swup.umd.js" defer></script>
-<script src="/lib/index.umd.js" defer></script>
+<script src="{{ partialCached "head/swup-preload-url.html" . }}" defer></script>
 
 {{- $js := `
 var swupReady = false;

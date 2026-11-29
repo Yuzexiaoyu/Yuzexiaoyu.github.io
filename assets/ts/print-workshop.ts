@@ -47,31 +47,53 @@ function entryCard(entry: Entry, index: number, inTopic = false): string {
   if (inTopic && entry.topic) query.set('from', entry.topic);
   const badge = entry.is_demo ? '演示内容' : '';
   const heading = inTopic ? 'h3' : 'h2';
-  const mobile = document.documentElement.dataset.ui === 'mobile';
-  const topicControl = mobile
-    ? 'aria-controls="topic-detail-inline" aria-expanded="false"'
-    : 'aria-haspopup="dialog" aria-controls="topic-detail"';
   const price = `<span class="wk-card-price">${entryCardPrice(entry)}</span>`;
   const priceLine = inTopic && entry.topic === 'expedition-33'
     ? `<div class="exp33-price-line"><span>售价</span>${price}</div>` : price;
-  return `<a class="wk-card" data-workshop-item ${inTopic ? `data-topic-item="${e(entry.id)}" data-entry-kind="${e(entry.kind)}" data-no-swup ${topicControl}` : ''} href="/prints/detail/?${e(query.toString())}" style="--card-index:${index}">
+  return `<a class="wk-card" data-workshop-item ${inTopic ? `data-topic-item="${e(entry.id)}" data-entry-kind="${e(entry.kind)}"` : ''} href="/prints/detail/?${e(query.toString())}" style="--card-index:${index}">
     <div class="wk-card-image"><img src="${e(entry.images[0]?.url)}" alt="${e(entry.name)}" loading="${index < 2 ? 'eager' : 'lazy'}" fetchpriority="${index === 0 ? 'high' : 'auto'}" decoding="async">${badge ? `<span class="wk-badge">${badge}</span>` : ''}</div>
     <div class="wk-card-info"><div><${heading}>${e(entry.name)}</${heading}></div>${priceLine}</div>
   </a>`;
 }
 
-function hydrateCatalogLead(card: HTMLAnchorElement | undefined, entry: Entry) {
-  if (!card || entry.is_demo) return;
+function hydrateCard(card: HTMLAnchorElement | undefined, entry: Entry) {
+  if (!card || !!card.querySelector('.wk-badge') !== !!entry.is_demo) return;
   const cover = entry.images[0]?.url;
   const image = card.querySelector('img');
   if (image?.src !== (cover ? new URL(cover, document.baseURI).href : undefined)) return;
 
-  card.querySelector('h2')!.textContent = entry.name;
+  card.querySelector('h2, h3')!.textContent = entry.name;
   card.querySelector('.wk-card-price')!.innerHTML = entryCardPrice(entry);
   card.setAttribute('data-workshop-item', '');
   delete card.dataset.catalogLead;
   delete card.dataset.catalogId;
   return card;
+}
+
+function renderCards(list: HTMLElement, items: Entry[], inTopic = false) {
+  const seeds = new Map(Array.from(list.querySelectorAll<HTMLAnchorElement>('[data-catalog-lead], [data-topic-item]'))
+    .map(card => [card.dataset.catalogId ?? card.dataset.topicItem, card]));
+  const template = document.createElement('template');
+  const added: HTMLElement[] = [];
+  let next = list.firstElementChild;
+  items.forEach((entry, index) => {
+    let card = hydrateCard(seeds.get(entry.id), entry);
+    if (!card) {
+      template.innerHTML = entryCard(entry, index, inTopic);
+      card = template.content.firstElementChild as HTMLAnchorElement;
+      added.push(card);
+    }
+    if (inTopic) card.dataset.entryKind = entry.kind;
+    card.style.setProperty('--card-index', String(index));
+    if (card === next) next = card.nextElementSibling;
+    else list.insertBefore(card, next);
+  });
+  while (next) {
+    const stale = next;
+    next = next.nextElementSibling;
+    stale.remove();
+  }
+  return added;
 }
 
 async function catalog(root: HTMLElement, signal: AbortSignal) {
@@ -82,27 +104,11 @@ async function catalog(root: HTMLElement, signal: AbortSignal) {
     contact.querySelector('strong')!.textContent = `QQ ${CONTACT_QQ}`;
     contact.hidden = false;
   }
-  const seeds = new Map(Array.from(list.querySelectorAll<HTMLAnchorElement>('[data-catalog-lead]'))
-    .map(card => [card.dataset.catalogId, card]));
   try {
     const {entries} = await api<{entries: Entry[]}>('/api/catalog', signal);
     if (signal.aborted) return;
     const items = catalogEntries(entries, root.dataset.catalogHidden?.split(' ') ?? []);
-    let next = list.firstChild;
-    const template = document.createElement('template');
-    items.forEach((entry, index) => {
-      const seed = hydrateCatalogLead(seeds.get(entry.id), entry);
-      if (seed) seed.style.setProperty('--card-index', String(index));
-      else template.innerHTML = entryCard(entry, index);
-      const card = seed ?? template.content.firstElementChild!;
-      if (card === next) next = card.nextSibling;
-      else list.insertBefore(card, next);
-    });
-    while (next) {
-      const stale = next;
-      next = next.nextSibling;
-      stale.remove();
-    }
+    renderCards(list, items);
     if (!items.length && !topicCard) list.innerHTML = empty('新的创作，正在路上','<p>首批内容整理中，稍后再来看看。</p>');
     w.WorkshopIntro?.refresh?.(root);
     preloadCatalogEntries(root, items, signal);
@@ -123,11 +129,10 @@ async function topic(root: HTMLElement, signal: AbortSignal, addToCart: AddToCar
     const {entries} = await api<{entries: Entry[]}>('/api/catalog', signal);
     if (signal.aborted) return;
     const items = entries.filter(entry => topicId && entry.topic === topicId && entry.status === 'published');
-    grid.innerHTML = items.length
-      ? items.map((entry, index) => entryCard(entry, index, true)).join('')
-      : '<p class="wk-topic-status">暂无上架物品</p>';
+    const added = renderCards(grid, items, true);
+    if (!items.length) grid.innerHTML = '<p class="wk-topic-status">暂无上架物品</p>';
     if (topicId === 'expedition-33') {
-      grid.querySelectorAll('[data-topic-item]').forEach((card, index) => {
+      added.forEach((card, index) => {
         card.animate?.([
           {opacity: 0, transform: 'translateY(8px)'},
           {opacity: 1, transform: 'none'},
@@ -141,7 +146,10 @@ async function topic(root: HTMLElement, signal: AbortSignal, addToCart: AddToCar
     }
     bindTopicDetails(root, grid, items, signal, addToCart);
   } catch (error) {
-    if (!signal.aborted && !abortError(error)) grid.innerHTML = '<p class="wk-topic-status">物品暂未加载，请刷新重试。</p>';
+    if (!signal.aborted && !abortError(error)) {
+      grid.querySelector('.wk-topic-status')?.remove();
+      grid.insertAdjacentHTML('beforeend', '<p class="wk-topic-status">物品暂未加载，请刷新重试。</p>');
+    }
   }
 }
 
@@ -154,6 +162,12 @@ function bindTopicDetails(root: HTMLElement, grid: HTMLElement, items: Entry[], 
   const backToWorkshop = root.querySelector<HTMLAnchorElement>('[data-topic-back-workshop]')!;
   const list = root.querySelector<HTMLElement>('#topic-items')!;
   const cartTrigger = root.querySelector<HTMLButtonElement>('[data-open-cart]')!;
+  for (const card of grid.querySelectorAll<HTMLAnchorElement>('[data-topic-item]')) {
+    card.setAttribute('data-no-swup', '');
+    card.setAttribute('aria-controls', panel.id);
+    if (mobile) card.setAttribute('aria-expanded', 'false');
+    else card.setAttribute('aria-haspopup', 'dialog');
+  }
   const entries = new Map(items.map(entry => [entry.id, entry]));
   const topicUrl = location.href;
   let active: AbortController | undefined;
@@ -371,7 +385,8 @@ async function detail(root: HTMLElement, signal: AbortSignal, addToCart: AddToCa
     const mediaButtons=Array.from(container.querySelectorAll<HTMLButtonElement>('[data-view]'));
     const photoButtons=mediaButtons.filter(button=>button.dataset.view==='photo');
     const videoButtons=mediaButtons.filter(button=>button.dataset.view==='video');
-    const galleryPhotos=bindGalleryPhotos(stageImage,container.querySelector('[data-photo-status]')!,photos,signal);
+    const galleryPhotos=bindGalleryPhotos(stageImage,container.querySelector('[data-photo-status]')!,photos,signal,
+      index => photoButtons[index]?.hidden === false);
     const replayLayer=container.querySelector<HTMLElement>('[data-video-replay-layer]');
     const replayButton=container.querySelector<HTMLButtonElement>('[data-video-replay]');
     const loading=container.querySelector<HTMLElement>('[data-viewer-loading]');
@@ -458,6 +473,7 @@ async function detail(root: HTMLElement, signal: AbortSignal, addToCart: AddToCa
       const model=view==='model'&&!!viewer;
       if(viewer)viewer.hidden=!model;
       stageImage.hidden=view!=='photo';
+      if(stageImage.hidden)galleryPhotos.hide();
       if(colorPlaceholder)colorPlaceholder.hidden=view!=='empty';
       galleryPhotos.updateStatus();
       if(stageVideo){stageVideo.hidden=view!=='video';if(view!=='video'){videoPlayAttempt++;stageVideo.pause();}}
@@ -480,9 +496,10 @@ async function detail(root: HTMLElement, signal: AbortSignal, addToCart: AddToCa
       if(n.hidden)return;
       const view=n.dataset.view as 'model'|'photo'|'video';
       const index=Number(n.dataset.mediaIndex);
-      if(view==='photo'){imageIndex=index;galleryPhotos.select(index);}
+      if(view==='photo')imageIndex=index;
       if(view==='video'&&stageVideo&&(videoIndex!==index||!stageVideo.getAttribute('src'))){videoIndex=index;stageVideo.src=productVideoSource(stageVideo,videos[index]).url!;}
       selectView(view);
+      if(view==='photo')void galleryPhotos.select(index);
       if(view==='video')playVideo(true,event.isTrusted);
     },{signal}));
     function showColorMedia(preferVideo=false, keepModel=false) {
@@ -508,7 +525,6 @@ async function detail(root: HTMLElement, signal: AbortSignal, addToCart: AddToCa
         colorPlaceholder!.textContent=`${color?.name||'该配色'}实拍待补`;
         selectView('empty');
       }
-      if(firstMedia && firstMedia===firstVideo && posterIndex!=null)galleryPhotos.warm(posterIndex);
     }
     if(mobile){
       const posters=mediaButtons.map(button=>button.dataset.view==='photo'?photos[Number(button.dataset.mediaIndex)]?.url:null);
@@ -532,7 +548,7 @@ async function detail(root: HTMLElement, signal: AbortSignal, addToCart: AddToCa
     if(previews) showColorMedia(true);
     else {
       selectView(videos.length?'video':'photo');
-      galleryPhotos.warm(0);
+      if(!videos.length)void galleryPhotos.select(0);
       if(stageVideo)playVideo(false);
     }
     const range=container.querySelector<HTMLInputElement>('[data-infill-range]');

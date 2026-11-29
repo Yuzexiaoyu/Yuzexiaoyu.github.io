@@ -30,11 +30,11 @@
               <a class="wk-card" data-catalog-lead data-catalog-id="{{ .id }}" href="{{ "prints/detail/" | relURL }}?id={{ .id | urlquery }}" style="--card-index:{{ $index }}">
                 <div class="wk-card-image">
                   {{ range first 1 .images }}
-                    <img src="{{ (strings.TrimPrefix "/" .url) | absURL }}" alt="" loading="lazy" fetchpriority="{{ if eq $index 0 }}high{{ else }}auto{{ end }}" decoding="async">
+                    <img src="{{ (strings.TrimPrefix "/" .url) | absURL }}" alt="" loading="{{ if eq $index 0 }}eager{{ else }}lazy{{ end }}" fetchpriority="{{ if eq $index 0 }}high{{ else }}auto{{ end }}" decoding="async">
                   {{ end }}
                   {{ if .is_demo }}<span class="wk-badge">演示内容</span>{{ end }}
                 </div>
-                <div class="wk-card-info"><div><h2>{{ .name }}</h2></div><span class="wk-card-price"></span></div>
+                <div class="wk-card-info"><div><h2>{{ .name }}</h2></div><span class="wk-card-price">{{ partial "workshop/card-price.html" . }}</span></div>
               </a>
           {{ end }}
         {{ end }}

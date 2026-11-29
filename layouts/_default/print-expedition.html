@@ -2,7 +2,8 @@
 {{ define "left-sidebar" }}<!-- Workshop uses its own navigation. -->{{ end }}
 {{ define "right-sidebar" }}{{ end }}
 {{ define "main" }}
-<div class="wk-topic" data-workshop="topic" data-topic="expedition-33" data-workshop-source="{{ .Site.Params.workshop.dataSource | default "static" }}">
+{{ $dataSource := .Site.Params.workshop.dataSource | default "static" }}
+<div class="wk-topic" data-workshop="topic" data-topic="expedition-33" data-workshop-source="{{ $dataSource }}">
   {{- $imprintCSS := resources.Get "scss/expedition-imprint.scss" | css.Sass | minify | fingerprint }}
   {{- $imprintJS := resources.Get "ts/expedition-imprint.ts" | js.Build (dict "format" "esm" "minify" hugo.IsProduction) | fingerprint }}
   <link rel="stylesheet" href="{{ $imprintCSS.RelPermalink }}">
@@ -36,7 +37,23 @@
     </div>
     <section class="wk-shell wk-topic-items" id="topic-items" aria-label="专题物品">
       <div class="wk-grid" data-topic-grid aria-live="polite">
-        <p class="wk-topic-status">正在读取物品…</p>
+        {{ if and (eq $dataSource "static") (fileExists "static/workshop/catalog.json") }}
+          {{ $snapshot := readFile "static/workshop/catalog.json" | transform.Unmarshal }}
+          {{ range $index, $entry := where (where $snapshot.entries "status" "published") "topic" "expedition-33" }}
+            <a class="wk-card" data-workshop-item data-topic-item="{{ .id }}" data-entry-kind="{{ .kind }}"
+               href="{{ "prints/detail/" | relURL }}?id={{ .id | urlquery }}&amp;from=expedition-33" style="--card-index:{{ $index }}">
+              <div class="wk-card-image">
+                {{ range first 1 .images }}
+                  <img src="{{ (strings.TrimPrefix "/" .url) | absURL }}" alt="" loading="{{ if lt $index 2 }}eager{{ else }}lazy{{ end }}" fetchpriority="{{ if eq $index 0 }}high{{ else }}auto{{ end }}" decoding="async">
+                {{ end }}
+                {{ if .is_demo }}<span class="wk-badge">演示内容</span>{{ end }}
+              </div>
+              <div class="wk-card-info"><div><h3>{{ .name }}</h3></div>
+                <div class="exp33-price-line"><span>售价</span><span class="wk-card-price">{{ partial "workshop/card-price.html" . }}</span></div>
+              </div>
+            </a>
+          {{ else }}<p class="wk-topic-status">暂无上架物品</p>{{ end }}
+        {{ else }}<p class="wk-topic-status">正在读取物品…</p>{{ end }}
       </div>
     </section>
     <section class="wk-shell wk-topic-inline" id="topic-detail-inline" data-topic-inline aria-labelledby="topic-inline-title" hidden>

@@ -37,9 +37,11 @@ test('workshop navigation still works when the preload plugin fails to load', as
   const errors = [];
   page.on('pageerror', error => errors.push(error.message));
   try {
-    await page.route('**/lib/index.umd.js', route => route.abort());
+    let blocked = 0;
+    await page.route(/\/js\/swup-preload\.min\.[0-9a-f]+\.js$/, route => { blocked++; return route.abort(); });
     await page.goto(base + '/prints/');
     await page.waitForFunction(() => window.swupReady);
+    assert.equal(blocked, 1);
     await page.evaluate(() => { window.workshopNavigationProbe = document; });
     await page.locator('[data-catalog-topic]').click();
     await page.waitForURL(topic);
@@ -239,6 +241,8 @@ test('direct mobile entry plays and rotates while the workshop requests fail', a
     await playing(page,'scene-loop-portrait-stream-v1.mp4');
     assert.equal(await page.locator('[data-topic-video]').evaluate(v=>v.videoHeight),1280);
     await page.getByText('工坊脚本加载失败，请刷新页面重试。').waitFor();
+    const fallback = page.locator('[data-topic-grid] a[data-topic-item]').first();
+    assert.match(await fallback.getAttribute('href'), /\/prints\/detail\/\?id=/);
     await page.setViewportSize({width:844,height:390});
     await playing(page,'scene-loop-wide-stream-v1.mp4');
   } finally { await page.close(); }
@@ -459,7 +463,10 @@ test('home starts the video while workshop HTML is pending, reuses it and releas
     releaseWorkshop();
     await page.waitForFunction(()=>window.swup.cache.get('/prints/'));
     await page.locator('.m-home-track [aria-hidden="false"] .home-pinned-card .article-image a').tap();
-    await page.waitForFunction(()=>window.topicVideoStarts?.[0]?.element.preload === 'auto');
+    await page.locator('[data-catalog-entries] [data-workshop-item]').first().waitFor();
+    assert.equal(await page.evaluate(()=>window.topicVideoStarts[0].element.preload), 'metadata');
+    await page.locator('.wk-topic-card').focus();
+    await page.waitForFunction(()=>window.topicVideoStarts[0].element.preload === 'auto');
     await page.waitForFunction(()=>window.swup.cache.get('/prints/expedition-33/'));
     await page.locator('.wk-topic-card').tap();
     await playing(page,'scene-loop-portrait-stream-v1.mp4');
@@ -496,6 +503,50 @@ test('desktop uses the compact wide source; mobile can retry another format on t
   } finally { await mobile.close(); }
 });
 
+test('the catalog waits for both cover decodes before warming only topic metadata', async () => {
+  const page = await browser.newPage(devices['Pixel 7']);
+  try {
+    await page.addInitScript(() => {
+      Object.defineProperty(navigator.connection, 'effectiveType', {get:()=> '4g'});
+      const gates = {};
+      for (const name of ['product', 'topic']) {
+        gates[name] = {};
+        gates[name].ready = new Promise(resolve => {gates[name].release = resolve;});
+      }
+      window.coverGates = gates;
+      const decode = HTMLImageElement.prototype.decode;
+      HTMLImageElement.prototype.decode = function () {
+        const name = this.closest('[data-catalog-entries]') ? 'product' : this.closest('[data-catalog-topic]') ? 'topic' : null;
+        const decoded = decode.call(this);
+        if (!name) return decoded;
+        gates[name].requested = true;
+        return Promise.all([decoded, gates[name].ready]).then(()=>{gates[name].decoded = true;});
+      };
+      window.warmedVideos = [];
+      const src = Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype, 'src');
+      Object.defineProperty(HTMLMediaElement.prototype, 'src', {...src, set(url) {
+        if (this instanceof HTMLVideoElement && url.endsWith('/scene-loop-portrait-stream-v1.mp4')) window.warmedVideos.push(this);
+        src.set.call(this, url);
+      }});
+    });
+    await page.goto(base+'/prints/',{waitUntil:'domcontentloaded'});
+    await page.waitForFunction(()=>window.coverGates.product.requested && window.coverGates.topic.requested);
+    assert.equal(await page.evaluate(()=>window.warmedVideos.length), 0);
+    await page.evaluate(()=>window.coverGates.product.release());
+    await page.waitForFunction(()=>window.coverGates.product.decoded);
+    assert.equal(await page.evaluate(()=>window.warmedVideos.length), 0);
+    await page.evaluate(()=>window.coverGates.topic.release());
+    await page.waitForFunction(()=>window.warmedVideos.length);
+    assert.deepEqual(await page.evaluate(()=>window.warmedVideos.map(video=>video.preload)), ['metadata']);
+    await page.locator('[data-catalog-topic]').focus();
+    await page.waitForFunction(()=>window.warmedVideos[0].preload === 'auto');
+    await page.locator('[data-catalog-topic]').tap();
+    await playing(page,'scene-loop-portrait-stream-v1.mp4');
+    assert.ok(await page.locator('[data-topic-video]').evaluate(video=>
+      window.warmedVideos.length === 1 && window.warmedVideos[0] === video));
+  } finally { await page.close(); }
+});
+
 test('the workshop topic is usable while its catalog and bundle requests are still pending', async () => {
   const page = await browser.newPage(devices['iPhone 13']);
   let release;
@@ -511,12 +562,25 @@ test('the workshop topic is usable while its catalog and bundle requests are sti
     assert.equal(await page.evaluate(()=>typeof window.WorkshopApp),'undefined');
     const lead = page.locator('[data-catalog-lead]').first();
     await lead.waitFor({state:'visible'});
+    assert.equal(await lead.locator('img').getAttribute('loading'), 'eager');
+    assert.equal(await lead.locator('.wk-card-price').textContent(), '¥60起');
     await page.waitForFunction(()=>document.querySelector('[data-catalog-lead] img')?.naturalWidth>0);
     assert.match(await lead.getAttribute('href'),/\/prints\/detail\/\?id=/);
     await page.locator('.wk-topic-card').tap();
     await playing(page,'scene-loop-portrait-stream-v1.mp4');
     await page.waitForFunction(()=>document.querySelector('[data-topic-music]')?.currentTime>.2);
-    assert.match(await page.locator('[data-topic-music]').evaluate(audio=>audio.currentSrc),/\/lumiere-aac-v2\.m4a$/);
+    assert.match(await page.locator('[data-topic-music]').evaluate(audio=>audio.currentSrc),/\/lumiere-aac-v3\.m4a$/);
+    const cards = page.locator('[data-topic-grid] a[data-topic-item]');
+    const before = await cards.evaluateAll(nodes => {
+      window.topicSeeds = nodes.map(card => [card, card.querySelector('img')]);
+      return nodes.map(card => ({url:card.href, price:card.querySelector('.wk-card-price').textContent}));
+    });
+    assert.deepEqual(before.map(item=>item.price), ['¥15', '¥15']);
+    assert.ok(before.every(item=>new URL(item.url).searchParams.get('from') === 'expedition-33'));
+    release();
+    await page.waitForFunction(()=>window.topicSeeds.every(([card])=>card.hasAttribute('aria-controls')));
+    assert.ok(await cards.evaluateAll(nodes=>nodes.every((card,i)=>card === window.topicSeeds[i][0] &&
+      card.querySelector('img') === window.topicSeeds[i][1])));
   } finally { release(); await page.close(); }
 });
 

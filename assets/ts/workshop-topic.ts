@@ -4,7 +4,7 @@ import {canPreload, cancelPreloadOnPause} from './preload-policy';
 let mounted: HTMLElement | null = null;
 let controller: AbortController | undefined;
 type Topic = {url: URL; sources: HTMLTemplateElement};
-let catalog: {root: HTMLElement; topic: Topic | undefined; frame: number; events: AbortController} | undefined;
+let catalog: {root: HTMLElement; topic: Topic | undefined; events: AbortController} | undefined;
 let warmed: {path: string; video: HTMLVideoElement; navigating: boolean} | undefined;
 
 function releaseVideo(video: HTMLVideoElement) {
@@ -81,13 +81,44 @@ function prepareCatalog(root: HTMLElement) {
   if (catalog?.root === root) return;
   const topic = findTopic(root);
   const events = new AbortController();
-  primeTopicMusic(root, events.signal);
-  const frame = requestAnimationFrame(() => {
-    if (!topic || !canPreload()) return;
+  const {signal} = events;
+  catalog = {root, topic, events};
+  primeTopicMusic(root, signal);
+  const card = root.querySelector<HTMLAnchorElement>('[data-catalog-topic]');
+  const poster = card?.querySelector('img');
+  const entries = root.querySelector<HTMLElement>('[data-catalog-entries]');
+  if (!topic || !card || !poster || !entries) return;
+
+  // The public version already has a cover. The local catalog inserts it after its API responds.
+  let first: HTMLImageElement | null = null;
+  const waitForCovers = () => {
+    const image = entries.querySelector<HTMLImageElement>('.wk-card img');
+    if (!image || image === first) return;
+    first = image;
+    void Promise.all([image.decode(), poster.decode()]).then(() => {
+      if (signal.aborted || !root.isConnected || image !== first || !root.contains(image)) return;
+      observer.disconnect();
+      if (canPreload()) warmVideo(topic, 'metadata');
+    }).catch(() => {});
+  };
+  const observer = new MutationObserver(waitForCovers);
+  observer.observe(entries, {childList: true, subtree: true});
+  signal.addEventListener('abort', () => observer.disconnect(), {once: true});
+  waitForCovers();
+
+  const onIntent = () => {
+    if (!canPreload()) return;
     warmTopicPage(topic);
     warmVideo(topic, 'auto');
-  });
-  catalog = {root, topic, frame, events};
+  };
+  for (const event of ['pointerenter', 'focusin', 'touchstart']) {
+    card.addEventListener(event, onIntent, {signal, passive: true});
+  }
+  card.addEventListener('click', event => {
+    if (!event.defaultPrevented && event.button === 0 && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey) {
+      warmVideo(topic, 'auto');
+    }
+  }, {signal});
 }
 
 function destroy(nextUrl?: string) {
@@ -96,7 +127,6 @@ function destroy(nextUrl?: string) {
   mounted = null;
   const nextPath = nextUrl && new URL(nextUrl, document.baseURI).pathname;
   if (catalog) {
-    cancelAnimationFrame(catalog.frame);
     catalog.events.abort();
     // An explicit navigation starts the media alongside HTML even on a slow connection.
     if (catalog.topic && catalog.topic.url.pathname === nextPath) warmVideo(catalog.topic, 'auto');

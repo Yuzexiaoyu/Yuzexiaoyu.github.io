@@ -37,8 +37,17 @@
   function runApp(root, path){
     if (window.WorkshopApp) { window.WorkshopApp.init(); return; }
     prepare(path).then(function(){if(root.isConnected && window.WorkshopApp)window.WorkshopApp.init();}).catch(function(){
-      var node=root.querySelector('[data-catalog-status]') || root.querySelector('[data-catalog-grid],[data-detail-content],[data-topic-grid],[data-admin-notice]');
+      var node=root.querySelector('[data-catalog-status]') || root.querySelector('[data-topic-grid]') || root.querySelector('[data-catalog-grid],[data-detail-content],[data-admin-notice]');
       if(node){
+        if(node.hasAttribute('data-topic-grid')){
+          var status=node.querySelector('.wk-topic-status');
+          if(!status){
+            status=document.createElement('p');
+            status.className='wk-topic-status';
+            node.appendChild(status);
+          }
+          node=status;
+        }
         node.classList.remove('wk-catalog-loading');
         node.textContent='工坊脚本加载失败，请刷新页面重试。';
       }

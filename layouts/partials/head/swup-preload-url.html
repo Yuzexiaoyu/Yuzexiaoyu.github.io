@@ -1,0 +1,4 @@
+{{- $vendor := resources.FromString "js/swup-preload-vendor.js" (readFile "static/lib/index.umd.js") -}}
+{{- $patch := resources.Get "js/swup-preload-requests.js" -}}
+{{- $script := slice $vendor $patch | resources.Concat "js/swup-preload.js" | minify | fingerprint -}}
+{{- return $script.RelPermalink -}}

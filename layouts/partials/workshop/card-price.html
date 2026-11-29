@@ -1,0 +1,38 @@
+{{- /* Match entryCardPrice and workPriceRange for cards served before the catalog script loads. */ -}}
+{{- $price := .fixed_price -}}
+{{- $suffix := "" -}}
+{{- if eq .kind "work" -}}
+  {{- $low := .min_price -}}
+  {{- $high := .max_price -}}
+  {{- if ne .fixed_infill nil -}}
+    {{- $numerator := add (mul $low 85) (mul (sub $high $low) (sub .fixed_infill 15)) -}}
+    {{- $low = math.Floor (div (add (mul $numerator 2) 85) 170.0) -}}
+    {{- $high = $low -}}
+  {{- end -}}
+  {{- if and .color_prices .colors -}}
+    {{- $baseLow := $low -}}
+    {{- $baseHigh := $high -}}
+    {{- range $index, $color := .colors -}}
+      {{- $colorLow := $baseLow -}}
+      {{- $colorHigh := $baseHigh -}}
+      {{- if isset $.color_prices $color.id -}}
+        {{- $colorLow = index $.color_prices $color.id -}}
+        {{- $colorHigh = $colorLow -}}
+      {{- end -}}
+      {{- if eq $index 0 -}}
+        {{- $low = $colorLow -}}
+        {{- $high = $colorHigh -}}
+      {{- else -}}
+        {{- $low = math.Min $low $colorLow -}}
+        {{- $high = math.Max $high $colorHigh -}}
+      {{- end -}}
+    {{- end -}}
+  {{- end -}}
+  {{- $price = $low -}}
+  {{- if or (ne $low $high) (and (eq .color_prices nil) (eq .fixed_infill nil)) -}}{{- $suffix = "起" -}}{{- end -}}
+{{- else if and (ne .topic "expedition-33") (ne .weight_g nil) -}}
+  {{- $suffix = printf "%s g" (.weight_g | jsonify) -}}
+  {{- if .weight_approximate -}}{{- $suffix = printf "约 %s" $suffix -}}{{- end -}}
+{{- end -}}
+{{- if eq $price nil -}}敬请期待{{- else -}}¥{{ lang.FormatNumber 0 $price }}{{- end -}}
+{{- with $suffix -}}<small>{{ . }}</small>{{- end -}}

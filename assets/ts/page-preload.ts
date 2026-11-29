@@ -129,6 +129,8 @@ async function refresh(): Promise<void> {
   clearQueue();
   page = document.body;
   group = current;
+  // Swup handles link intent here; leave bandwidth for the visible workshop.
+  if (!current && document.querySelector('[data-workshop]')) return;
   const urls = new Set<string>();
   if (current) schedule = new AbortController();
   const signal = schedule?.signal;
