@@ -354,7 +354,7 @@ body.template-workshop [data-expedition-detail] {
   }
   .wk-viewer-loading > span {
     border-radius: 1px;
-    transform: rotate(45deg);
+    transform: translateY(-2px) rotate(45deg);
     background: var(--exp33-gold);
     box-shadow: 0 0 7px #ecc79059;
   }

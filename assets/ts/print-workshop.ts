@@ -286,9 +286,7 @@ async function detail(root: HTMLElement, signal: AbortSignal, addToCart: AddToCa
     const expeditionItem=entry.topic==='expedition-33';
     const cameraOrbit=expeditionItem?'8deg 86deg 135%':DEFAULT_CAMERA_ORBIT;
     const mobile=document.documentElement.dataset.ui==='mobile';
-    const description=mobile&&!expeditionItem
-      ? entry.description.split(/\r\n?|\n/).filter(line=>line.trim()).map(e).join('<br>')
-      : e(entry.description).replace(/\r\n?|\n/g,'<br>');
+    const description=entry.description.split(/\r\n?|\n/).filter(line=>line.trim()).map(e).join('<br><br>');
     const videos=entry.videos||[];
     const photos=entry.images;
     const previews=configurable?entry.color_previews:undefined;
