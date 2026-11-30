@@ -311,7 +311,7 @@ body.home-page section.home-article-list > .home-workshop-card {
     justify-items: end;
     box-sizing: border-box;
     padding: 0 7% 7%;
-    gap: 5px;
+    gap: 9px;
   }
 
   .home-workshop-link::before {
@@ -343,12 +343,12 @@ body.home-page section.home-article-list > .home-workshop-card {
   }
 
   @container (max-width: 140px) {
-    .home-workshop-link { padding-block-end: 3%; gap: 2px; }
+    .home-workshop-link { padding-block-end: 3%; gap: 3px; }
   }
 
   @media (orientation: landscape) and (max-height: 500px) {
     .article-image img { object-position: right 58%; }
-    .home-workshop-link { padding-block-end: 6px; gap: 3px; }
+    .home-workshop-link { padding-block-end: 6px; gap: 4px; }
     .home-workshop-title { font-size: clamp(10px, 4.6cqi, 18px); }
   }
 }
