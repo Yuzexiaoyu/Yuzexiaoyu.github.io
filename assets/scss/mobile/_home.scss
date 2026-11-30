@@ -321,9 +321,12 @@ body.home-page section.home-article-list > .home-workshop-card {
   .home-workshop-title,
   .home-workshop-cta {
     position: static;
+    font-family: inherit;
+    font-weight: 650;
   }
 
   .home-workshop-title {
+    margin-block-end: 2px;
     font-size: clamp(10px, 5.2cqi, 21px);
     letter-spacing: .04em;
     text-align: right;
