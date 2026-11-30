@@ -71,12 +71,19 @@ async function ready(page, targets) {
         assert.equal(targets.articles.length,5);
         await ready(page,targets);
         await page.waitForFunction(() => performance.getEntriesByType('resource').filter(r=>r.name.includes('/novel/covers/')).length===4);
+        await page.waitForFunction(() => window.__warmVideoEl?.readyState >= 1 &&
+          performance.getEntriesByType('resource').some(entry=>new URL(entry.name).pathname.startsWith('/music/') && entry.name.endsWith('.mp3')));
         const audit = await page.evaluate(() => window.__preloadAudit);
         assert.equal(audit.requests.length,targets.articles.length);
         assert.ok(audit.requests[0].coversReady && audit.requests[0].workshopReady,JSON.stringify(audit));
         assert.ok(audit.maxActive<=2,JSON.stringify(audit));
         assert.equal(requests.filter(r=>/\/novel\/covers\//.test(r.url)).length,4);
-        assert.ok(!requests.some(r=>/\.epub|\/novel\/animations\/|aplayer|music-uploads|\/music\//i.test(r.url)));
+        const media = [...new Set(requests.filter(r=>r.type==='Media').map(r=>new URL(r.url).pathname))];
+        const shelfVideos = media.filter(url=>url.startsWith('/novel/animations/'));
+        const blogTracks = media.filter(url=>url.startsWith('/music/'));
+        assert.equal(shelfVideos.length,1);
+        assert.equal(blogTracks.length,1);
+        assert.ok(!requests.some(r=>/\.epub|aplayer|music-uploads/i.test(r.url)));
         await page.evaluate(() => {window.initMobilePage();window.initMobilePage();});
         await page.waitForTimeout(100);
         assert.equal(await page.evaluate(() => window.__preloadAudit.requests.length),targets.articles.length);
@@ -101,7 +108,7 @@ async function ready(page, targets) {
         const afterReload = await page.locator('#page-loader').evaluate(el=>el.classList.contains('hidden'));
         assert.equal(afterReload,true);
         assert.deepEqual(errors,[]);
-        return {articleCount:targets.articles.length,menu:targets.menu,firstRequest:audit.requests[0],maxArticleConcurrency:audit.maxActive,novelCovers:4,articleNavigationRequests:before,textLength,reloadWithoutOpening:true,errors};
+        return {articleCount:targets.articles.length,menu:targets.menu,firstRequest:audit.requests[0],maxArticleConcurrency:audit.maxActive,novelCovers:4,shelfVideos,blogTracks,articleNavigationRequests:before,textLength,reloadWithoutOpening:true,errors};
       } finally {await context.close();}
     });
     await check('local pagination warms the newly visible articles', async () => {
@@ -269,7 +276,7 @@ async function ready(page, targets) {
         await page.goto(base+'/',{waitUntil:'load'});
         await page.waitForFunction(()=>!!window.swup);
         await page.waitForTimeout(300);
-        const speculative = requests.filter(r=>r.type==='Fetch'||/\/novel\/covers\/|\/novel\/animations\/|\/ts\/print-workshop/.test(r.url));
+        const speculative = requests.filter(r=>r.type==='Fetch'||/\/novel\/covers\/|\/novel\/animations\/|\/ts\/print-workshop/.test(r.url)||(r.type==='Media'&&new URL(r.url).pathname.startsWith('/music/')));
         assert.deepEqual(speculative,[]);
         await page.evaluate(mode=>{
           window.__restricted=false;

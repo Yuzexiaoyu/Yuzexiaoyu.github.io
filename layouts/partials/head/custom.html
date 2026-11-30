@@ -51,7 +51,7 @@
 {{- end -}}
 {{ partial "workshop/loader.html" . }}
 
-{{/* 桌面端按需加载播放器样式；移动端不加载音乐资源 */}}
+{{/* 播放器样式仅在桌面端加载。 */}}
 <script>
 if (!(window.__isMobileUI && window.__isMobileUI())) {
   var playerStyle = document.createElement('link');

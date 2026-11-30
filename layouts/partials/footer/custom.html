@@ -1,7 +1,7 @@
 <!-- 播放器容器 -->
 <div id="aplayer"></div>
 
-<!-- 音乐仅在桌面端加载 -->
+<!-- 播放器仅在桌面端加载 -->
 <script>
 if (window.__isMobileUI && window.__isMobileUI()) {
   document.getElementById('aplayer')?.remove();
@@ -14,8 +14,31 @@ if (window.__isMobileUI && window.__isMobileUI()) {
 
 <script>
 (function() {
-  if (window.__isMobileUI && window.__isMobileUI()) return;
   if (window.aplayerInstance) return;
+
+  var playlist = [
+    {{- range $i, $track := .Site.Data.music.playlist }}
+    {
+      name: '{{ $track.name }}',
+      artist: '{{ $track.artist }}',
+      url: '{{ $track.url }}',
+      cover: '{{ $track.cover }}',
+      theme: '{{ $track.theme }}'
+    }{{ if ne (add $i 1) (len $.Site.Data.music.playlist) }},{{ end }}
+    {{- end }}
+  ];
+  if (window.__isMobileUI?.()) {
+    var warmAudio;
+    window.__enableAudioPreload = function() {
+      if (warmAudio || !playlist[0]?.url) return;
+      var audio = new Audio();
+      warmAudio = audio;
+      audio.preload = 'metadata';
+      audio.addEventListener('error', function() { warmAudio = null; }, {once: true});
+      audio.src = playlist[0].url;
+    };
+    return;
+  }
   
   function initPlayer() {
     if (window.aplayerInstance) return;
@@ -35,17 +58,7 @@ if (window.__isMobileUI && window.__isMobileUI()) {
       volume: 0.7,
       mutex: true,
       lrcType: 0,
-      audio: [
-        {{- range $i, $track := .Site.Data.music.playlist }}
-        {
-          name: '{{ $track.name }}',
-          artist: '{{ $track.artist }}',
-          url: '{{ $track.url }}',
-          cover: '{{ $track.cover }}',
-          theme: '{{ $track.theme }}'
-        }{{ if ne (add $i 1) (len $.Site.Data.music.playlist) }},{{ end }}
-        {{- end }}
-      ]
+      audio: playlist
     });
     
     ap.list.audios.forEach(function(audio, index) {

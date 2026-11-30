@@ -231,7 +231,7 @@ function __warmVideo(url) {
 }
 
 window.__warmNextBookshelfVideo = function() {
-  if (!window.__pagePreload?.allowed() || skipBookshelfIntro() || window.__bookshelfIntroActive) return;
+  if (!window.__pagePreload?.allowed() || window.__bookshelfIntroActive) return;
   var url = __pickNextBookshelfAnim();
   if (url) return __warmVideo(url);
 };

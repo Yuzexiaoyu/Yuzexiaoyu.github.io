@@ -110,11 +110,11 @@ async function preloadWorkshopPage(signal: AbortSignal): Promise<void> {
 }
 
 function enqueueHomeMedia(mobile: boolean): void {
-  if (!mobile && !w.__isMobileDevice?.()) queue.push(() => w.__warmNextBookshelfVideo?.());
+  queue.push(() => w.__warmNextBookshelfVideo?.());
   for (const url of (w.__preloadData?.novelCovers || []).slice(0, mobile ? 4 : 8)) {
     queue.push(() => warmCover(url));
   }
-  if (!mobile) queue.push(() => w.__enableAudioPreload?.());
+  queue.push(() => w.__enableAudioPreload?.());
   pump();
 }
 
