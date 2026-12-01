@@ -634,12 +634,22 @@ test('the workshop topic is usable while its catalog and bundle requests are sti
   const page = await browser.newPage({...devices['iPhone 13'], reducedMotion:'no-preference'});
   let release;
   const held = new Promise(resolve => { release = resolve; });
+  let releaseCovers;
+  const heldCovers = new Promise(resolve => { releaseCovers = resolve; });
   try {
+    const snapshot = await (await page.request.get(base + '/workshop/catalog.json')).json();
+    const covers = new Set(snapshot.entries.filter(entry => entry.topic === 'expedition-33' && entry.status === 'published')
+      .map(entry => new URL(entry.images[0].url, base).pathname));
+    await page.route(url => covers.has(url.pathname), async route => {
+      await heldCovers;
+      await route.continue().catch(() => {});
+    });
     await page.addInitScript(() => {
       window.topicCardEntrances = [];
-      document.addEventListener('animationend', event => {
+      document.addEventListener('animationstart', event => {
         if (event.animationName === 'wk-topic-card-enter' && event.target.matches('[data-topic-item]')) {
-          window.topicCardEntrances.push(event.target.dataset.topicItem);
+          const cover = event.target.querySelector('img');
+          window.topicCardEntrances.push([event.target.dataset.topicItem, cover.complete && cover.naturalWidth > 0]);
         }
       });
     });
@@ -668,8 +678,11 @@ test('the workshop topic is usable while its catalog and bundle requests are sti
     });
     assert.deepEqual(before.map(item=>item.price), ['¥15', '¥15']);
     assert.ok(before.every(item=>new URL(item.url).searchParams.get('from') === 'expedition-33'));
+    assert.deepEqual(await cards.evaluateAll(nodes => nodes.map(card => getComputedStyle(card).opacity)), ['0', '0']);
+    assert.deepEqual(await page.evaluate(() => window.topicCardEntrances), []);
+    releaseCovers();
     await page.waitForFunction(() => window.topicCardEntrances.length >= window.topicSeeds.length, null, {timeout: 3000});
-    assert.deepEqual(await page.evaluate(() => window.topicCardEntrances), before.map(item=>new URL(item.url).searchParams.get('id')));
+    assert.deepEqual(await page.evaluate(() => window.topicCardEntrances.sort()), before.map(item=>[new URL(item.url).searchParams.get('id'), true]).sort());
     release();
     await page.waitForFunction(()=>window.topicSeeds.every(([card])=>card.hasAttribute('aria-controls')));
     assert.ok(await cards.evaluateAll(nodes=>nodes.every((card,i)=>card === window.topicSeeds[i][0] &&
@@ -679,7 +692,7 @@ test('the workshop topic is usable while its catalog and bundle requests are sti
     await page.goBack();
     await cards.first().waitFor({state:'visible'});
     assert.deepEqual(await cards.evaluateAll(nodes=>nodes.map(card=>getComputedStyle(card).animationName)), ['none', 'none']);
-  } finally { release(); await page.close(); }
+  } finally { releaseCovers(); release(); await page.close(); }
 });
 
 test('the catalog lead keeps its card and cover when priced; item video waits for a click', async () => {

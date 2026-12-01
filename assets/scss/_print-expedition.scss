@@ -90,9 +90,15 @@ body.template-workshop {
   .wk-topic-status { grid-column: 1/-1; margin: 0; color: #b6b7b3; }
 
   @media (prefers-reduced-motion: no-preference) {
-    [data-topic="expedition-33"] [data-topic-grid]:not(.is-entrance-complete) > [data-topic-item] {
-      animation: wk-topic-card-enter 420ms cubic-bezier(.2,.7,.35,1) backwards;
-      animation-delay: calc(min(var(--card-index, 0), 4) * 72ms);
+    [data-topic="expedition-33"] [data-topic-grid].is-revealing-cards:not(.is-entrance-complete) > [data-topic-item] {
+      &:not([data-topic-cover-ready], :focus-visible) {
+        opacity: 0;
+        pointer-events: none;
+      }
+      &[data-topic-cover-ready]:not(:focus-visible) {
+        animation: wk-topic-card-enter 560ms ease-in-out backwards;
+        animation-delay: calc(min(var(--card-index, 0), 4) * 72ms);
+      }
     }
   }
 
