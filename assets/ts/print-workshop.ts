@@ -1,3 +1,4 @@
+/*! 雨泽小鱼的工坊 · 物品浏览与媒体预加载 */
 import {abortError, escapeHTML as e, firstVideoIndexForColor, workPriceAt, workPriceRange, workWeightAt, grams, money, replaceQuery, setStatus, CONTACT_QQ, Entry, Color} from './workshop-shared';
 import {publicApi as api, catalogEntries, preloadPublicCatalog} from './workshop-public';
 import {initAdmin} from './print-admin';
