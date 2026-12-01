@@ -133,30 +133,33 @@ function destroy(nextUrl?: string) {
   else if (nextPath !== '/prints/') discardWarmVideo();
 }
 
-function revealTopicCards(root: HTMLElement, signal: AbortSignal) {
+function prepareTopicCards(root: HTMLElement, signal: AbortSignal) {
   if (root.dataset.topic !== 'expedition-33') return;
   const grid = root.querySelector<HTMLElement>('[data-topic-grid]');
   if (!grid) return;
 
-  const waiting = new WeakSet<HTMLElement>();
-  const reveal = () => {
-    for (const card of grid.querySelectorAll<HTMLElement>('[data-topic-item]')) {
-      if (waiting.has(card)) continue;
-      waiting.add(card);
-      const cover = card.querySelector('img');
-      const show = () => {
-        if (!signal.aborted) card.setAttribute('data-topic-cover-ready', '');
+  const seen = new WeakSet<HTMLImageElement>();
+  const prepareCovers = () => {
+    for (const cover of grid.querySelectorAll<HTMLImageElement>('[data-topic-item] .wk-card-image > img')) {
+      if (seen.has(cover)) continue;
+      seen.add(cover);
+      if (cover.complete && cover.naturalWidth) {
+        if (cover.dataset.topicCover === 'pending') delete cover.dataset.topicCover;
+        continue;
+      }
+      cover.dataset.topicCover = 'pending';
+      const setState = (state: 'ready' | 'unavailable') => {
+        if (!signal.aborted) cover.dataset.topicCover = state;
       };
-      if (cover) void cover.decode().then(show, show);
-      else show();
+      void cover.decode().then(() => setState('ready'), () => setState('unavailable'));
     }
   };
 
   grid.classList.add('is-revealing-cards');
-  const observer = new MutationObserver(reveal);
+  const observer = new MutationObserver(prepareCovers);
   observer.observe(grid, {childList: true});
   signal.addEventListener('abort', () => observer.disconnect(), {once:true});
-  reveal();
+  prepareCovers();
 }
 
 function mount(root: HTMLElement) {
@@ -167,7 +170,7 @@ function mount(root: HTMLElement) {
   mounted = root;
   controller = new AbortController();
   const {signal} = controller;
-  revealTopicCards(root, signal);
+  prepareTopicCards(root, signal);
   const imprint = root.querySelector<HTMLTemplateElement>('template[data-expedition-imprint]');
   if (imprint) {
     // Load the decoration independently of the catalog and only on its own topic.

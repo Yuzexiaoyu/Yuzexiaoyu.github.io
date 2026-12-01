@@ -90,14 +90,13 @@ body.template-workshop {
   .wk-topic-status { grid-column: 1/-1; margin: 0; color: #b6b7b3; }
 
   @media (prefers-reduced-motion: no-preference) {
-    [data-topic="expedition-33"] [data-topic-grid].is-revealing-cards:not(.is-entrance-complete) > [data-topic-item] {
-      &:not([data-topic-cover-ready], :focus-visible) {
-        opacity: 0;
-        pointer-events: none;
-      }
-      &[data-topic-cover-ready]:not(:focus-visible) {
+    [data-topic="expedition-33"] [data-topic-grid].is-revealing-cards:not(.is-entrance-complete) {
+      > [data-topic-item]:not(:focus-visible) {
         animation: wk-topic-card-enter 560ms ease-in-out backwards;
-        animation-delay: calc(min(var(--card-index, 0), 4) * 72ms);
+        animation-delay: calc(var(--card-index, 0) * 72ms);
+      }
+      .wk-card-image > img[data-topic-cover="ready"] {
+        animation: wk-topic-cover-enter 260ms ease-out;
       }
     }
   }
@@ -110,7 +109,11 @@ body.template-workshop {
     box-shadow: none;
     &::before { content: none; }
 
-    .wk-card-image { background: var(--topic-bg); }
+    .wk-card-image {
+      background: radial-gradient(circle at 50% 28%, #243d53, #111b27 72%);
+
+      > img:is([data-topic-cover="pending"], [data-topic-cover="unavailable"]) { opacity: 0; }
+    }
     .wk-card-image::before {
       content: "";
       position: absolute;
@@ -232,6 +235,10 @@ body.template-workshop {
 
 @keyframes wk-topic-card-enter {
   from { opacity: 0; transform: translateY(8px); }
+}
+
+@keyframes wk-topic-cover-enter {
+  from { opacity: 0; }
 }
 
 html:not([data-ui="mobile"]) body.template-workshop {
