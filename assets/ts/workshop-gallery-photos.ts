@@ -8,6 +8,8 @@ export function bindGalleryPhotos(stage: HTMLImageElement, status: HTMLElement, 
   const loaded = new Map<string, HTMLImageElement | null>();
   const loading = new Map<string, {photo: HTMLImageElement; ready: Promise<void>}>();
   const unavailable = new Set<string>();
+  let markAllLoaded!: () => void;
+  const allLoaded = new Promise<void>(resolve => { markAllLoaded = resolve; });
   let timer: number | undefined;
   let selection = 0;
   let selectedIndex = -1;
@@ -57,6 +59,10 @@ export function bindGalleryPhotos(stage: HTMLImageElement, status: HTMLElement, 
     }
     const cover = stage.getAttribute('src');
     if (cover && stage.complete && stage.naturalWidth && !loaded.has(cover)) loaded.set(cover, null);
+    if (photos.every(photo => !photo.url || loaded.has(photo.url))) {
+      markAllLoaded();
+      return;
+    }
     const limit = canPreload() ? 2 : 1;
     const coverInFlight = Number(!!cover && !stage.complete && !loading.has(cover));
     for (const sameColor of [true, false]) {
@@ -141,5 +147,5 @@ export function bindGalleryPhotos(stage: HTMLImageElement, status: HTMLElement, 
   signal.addEventListener('abort', () => { hide(); discardRequests(false); loaded.clear(); }, {once: true});
   // Let the detail renderer apply the initial color and select its cover first.
   queueMicrotask(fillQueue);
-  return {updateStatus, select, hide};
+  return {updateStatus, select, hide, allLoaded};
 }

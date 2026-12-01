@@ -115,7 +115,7 @@ async function swipeStage(page,direction,{edge=false,vertical=false,short=false,
   try {
     for(const mobile of [false,true]) {
       const label=mobile?'mobile':'desktop';
-      const {page,errors,requests}=await setup(browser,mobile);
+      const {page,errors}=await setup(browser,mobile);
       await page.goto(base+'/prints/',{waitUntil:'load'});await ready(page);
       assert.doesNotMatch((await state(page)).text,forbidden);
       await page.screenshot({path:path.join(out,label+'-catalog.png'),fullPage:true});
@@ -126,8 +126,7 @@ async function swipeStage(page,direction,{edge=false,vertical=false,short=false,
       assert.equal((await state(page)).selected,work.videos.length?'video':'photo');
       assert.deepEqual((await state(page)).order,work.videos.length?['video','photo','photo','model']:['photo','photo','model']);
       assert.equal(await page.locator('.wk-thumbnails,[data-thumbnail],[data-video-thumbnail]').count(),0);
-      assert.equal(await page.locator('[data-viewer]').getAttribute('src'),null);
-      assert.equal(requests.filter(url=>/model-viewer.*\.js|\.glb/.test(url)).length,0);
+      assert.ok(await page.locator('[data-viewer]').isHidden());
       const frames=[await galleryFrame(page)];
       const autoplay=[];
       if(work.videos.length){
@@ -233,7 +232,7 @@ async function swipeStage(page,direction,{edge=false,vertical=false,short=false,
       const final=await state(page);
       assert.ok(final.scrollWidth<=final.width);
       assert.equal(final.inert,false);assert.deepEqual(errors,[]);
-      results.push({case:label+' catalog, work, product, lazy 3D, colors and quote',autoplay,frames,stockFrames,...final,errors});
+      results.push({case:label+' catalog, work, product, 3D preview, colors and quote',autoplay,frames,stockFrames,...final,errors});
       await page.close();
     }
     for(const mobile of [false,true])for(const reduced of ['no-preference','reduce']) {
@@ -322,7 +321,14 @@ async function swipeStage(page,direction,{edge=false,vertical=false,short=false,
         item.images=[item.images[0],{...item.images[0],url:item.images[0].url+'?qa-image=2'}];
         await page.route('**/workshop/catalog.json',route=>route.fulfill({json:fixture}));
         await page.route('**/__qa/*.webm',route=>route.fulfill({body:fs.readFileSync(videoFile),contentType:'video/webm'}));
-        await page.goto(base+'/prints/detail/?id='+item.id,{waitUntil:'load'});await ready(page);
+        // Hold the last image on desktop and the unselected video on mobile.
+        const heldUrl=new URL(mobile?item.videos[1].url:item.images[1].url,base).href;
+        let release;
+        const held=new Promise(resolve=>{release=resolve;});
+        await page.route(heldUrl,async route=>{await held;await route.fallback();});
+        const requested=page.waitForRequest(heldUrl);
+        await page.goto(base+'/prints/detail/?id='+item.id,{waitUntil:'domcontentloaded'});await ready(page);
+        await requested;
         assert.deepEqual((await state(page)).order,kind==='work'?['video','video','photo','photo','model']:['video','video','photo','photo']);
         assert.equal((await state(page)).selected,'video');
         assert.ok(await page.locator('[data-stage-video]').isVisible());
@@ -331,6 +337,12 @@ async function swipeStage(page,direction,{edge=false,vertical=false,short=false,
         const labels=await page.locator('[data-view]').allInnerTexts();
         assert.deepEqual(labels,kind==='work'?['▷ 视频1','▷ 视频2','▧ 图片1','▧ 图片2','◇ 3D 预览']:['▷ 视频1','▷ 视频2','▧ 图片1','▧ 图片2']);
         assert.equal(requests.filter(url=>/model-viewer.*\.js|\.glb/.test(url)).length,0);
+        release();
+        if(item.model){
+          await page.waitForFunction(()=>!!document.querySelector('[data-viewer]')?.model);
+          assert.ok(await page.locator('[data-viewer]').isHidden());
+          assert.equal((await state(page)).selected,'video');
+        }
         const autoplay=await automaticVideoState(page);
         const restarts=[await restartVideoFromButton(page,0)];
         await page.locator('[data-stage-video]').evaluate(async video=>{video.currentTime=video.duration-0.05;await video.play();});
@@ -370,13 +382,14 @@ async function swipeStage(page,direction,{edge=false,vertical=false,short=false,
       }
     }
     {
-      const {page,errors,requests}=await setup(browser,false);
+      const {page,errors}=await setup(browser,false);
       const fixture=structuredClone(catalog);fixture.entries.forEach(entry=>entry.videos=[]);
       await page.route('**/workshop/catalog.json',route=>route.fulfill({json:fixture}));
       await page.goto(base+'/prints/detail/?id='+work.id,{waitUntil:'load'});await ready(page);
       assert.equal(await page.locator('[data-stage-video]').count(),0);
       assert.equal((await state(page)).selected,'photo');assert.deepEqual((await state(page)).order,['photo','photo','model']);
-      assert.equal(requests.filter(url=>/model-viewer.*\.js|\.glb/.test(url)).length,0);
+      await page.waitForFunction(()=>!!document.querySelector('[data-viewer]')?.model);
+      assert.ok(await page.locator('[data-viewer]').isHidden());
       const frame=await galleryFrame(page);assert.deepEqual(errors,[]);
       results.push({case:'photo-first fallback without video',frame,errors});await page.close();
     }
@@ -475,7 +488,7 @@ async function swipeStage(page,direction,{edge=false,vertical=false,short=false,
       results.push({case:'mobile all 19 media buttons wrap without horizontal scrolling and remain selectable',layout,strip,errors});await page.close();
     }
     for(const item of [work,product]){
-      const {page,errors,requests}=await setup(browser,true);
+      const {page,errors}=await setup(browser,true);
       await page.goto(base+'/prints/detail/?id='+item.id,{waitUntil:'load'});await ready(page);
       const selected=()=>page.locator('[data-view][aria-pressed="true"]').evaluate(button=>({view:button.dataset.view,index:Number(button.dataset.mediaIndex||0)}));
       const frames=[await galleryFrame(page)];
@@ -488,7 +501,7 @@ async function swipeStage(page,direction,{edge=false,vertical=false,short=false,
       for(let index=1;index<item.images.length;index++){
         await swipeStage(page,'left');assert.deepEqual(await selected(),{view:'photo',index});
       }
-      assert.equal(requests.filter(url=>/model-viewer.*\.js|\.glb/.test(url)).length,0);
+      assert.ok(await page.locator('[data-viewer]').isHidden());
       await swipeStage(page,'left');assert.equal((await selected()).view,'model');
       await page.waitForFunction(()=>!!document.querySelector('[data-viewer]').model);
       frames.push(await galleryFrame(page));

@@ -4,7 +4,7 @@ import {initAdmin} from './print-admin';
 import {initMobileGallerySwipe} from './mobile-workshop-gallery';
 import {bindMobileVideoBar, mobileVideoBar} from './mobile-workshop-video';
 import {bindGalleryPhotos} from './workshop-gallery-photos';
-import {preloadCatalogEntries, productVideoSource, takePreloadedVideo, useOriginalVideo} from './workshop-preload';
+import {preloadCatalogEntries, preloadDetailVideos, productVideoSource, takePreloadedVideo, useOriginalVideo} from './workshop-preload';
 import {bindWorkshopContact} from './workshop-contact';
 import {bindWorkshopCart} from './workshop-cart';
 
@@ -487,7 +487,6 @@ async function detail(root: HTMLElement, signal: AbortSignal, addToCart: AddToCa
       if(failed)failed.hidden=!model||!viewerFailed;
       const reset=container.querySelector<HTMLElement>('[data-reset-view]');
       if(reset)reset.hidden=!model;
-      // Images and videos stay immediately usable; load 3D only on request.
       if(model&&!viewer.hasAttribute('src')&&!viewerFailed)openModel();
     };
     mediaButtons.forEach(n=>n.addEventListener('click',event=>{
@@ -500,7 +499,7 @@ async function detail(root: HTMLElement, signal: AbortSignal, addToCart: AddToCa
       if(view==='photo')void galleryPhotos.select(index);
       if(view==='video')playVideo(true,event.isTrusted);
     },{signal}));
-    function showColorMedia(preferVideo=false, keepModel=false) {
+    function showColorMedia(initialSelection=false, keepModel=false) {
       const preview=activePreview();
       const filter=(buttons: HTMLButtonElement[], ids: string[]|undefined, assets: Entry['images'], label: string) => {
         buttons.forEach((button,index)=>{button.hidden=!!ids&&!ids.includes(assets[index].id);});
@@ -510,14 +509,17 @@ async function detail(root: HTMLElement, signal: AbortSignal, addToCart: AddToCa
       };
       const firstPhoto=filter(photoButtons,preview?.image_ids,photos,'▧ 图片');
       const firstVideo=filter(videoButtons,preview?.video_ids,videos,'▷ 视频');
-      const firstMedia=preferVideo?(firstVideo||firstPhoto):(firstPhoto||firstVideo);
+      const firstMedia=initialSelection?(firstVideo||firstPhoto):(firstPhoto||firstVideo);
       const modelButton=mediaButtons.find(button=>button.dataset.view==='model');
-      const defaultButton=keepModel&&modelButton?modelButton:firstMedia||modelButton;
+      // A link can open a color with no photos of its own. Leave 3D selectable
+      // while the other colors' media load in the background.
+      const modelFallback=initialSelection&&(photos.length||videos.length)?undefined:modelButton;
+      const defaultButton=keepModel&&modelButton?modelButton:firstMedia||modelFallback;
       const posterIndex=firstPhoto?Number(firstPhoto.dataset.mediaIndex):null;
       const poster=posterIndex==null?null:photos[posterIndex].url;
       if(stageVideo&&poster)stageVideo.poster=poster;
       if(stageVideo&&!poster)stageVideo.removeAttribute('poster');
-      galleryTools.hidden=!defaultButton;
+      galleryTools.hidden=!defaultButton&&!modelButton;
       if(defaultButton) defaultButton.click();
       else {
         colorPlaceholder!.textContent=`${color?.name||'该配色'}实拍待补`;
@@ -545,9 +547,15 @@ async function detail(root: HTMLElement, signal: AbortSignal, addToCart: AddToCa
     if(stageVideo)stageVideo.muted=false;
     if(previews) showColorMedia(true);
     else {
-      selectView(videos.length?'video':'photo');
-      if(!videos.length)void galleryPhotos.select(0);
+      selectView(videos.length?'video':!photos.length&&viewer?'model':'photo');
+      if(!videos.length&&photos.length)void galleryPhotos.select(0);
       if(stageVideo)playVideo(false);
+    }
+    const videosLoaded = preloadDetailVideos(stageVideo, videos, signal);
+    if (viewer) {
+      void Promise.all([galleryPhotos.allLoaded, videosLoaded]).then(() => {
+        if (!viewerFailed) openModel();
+      });
     }
     const range=container.querySelector<HTMLInputElement>('[data-infill-range]');
     const add=container.querySelector<HTMLButtonElement>('[data-add-cart]')!;

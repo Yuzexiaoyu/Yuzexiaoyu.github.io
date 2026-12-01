@@ -62,6 +62,61 @@ export function takePreloadedVideo(url?: string | null): HTMLVideoElement | unde
   return video;
 }
 
+export function preloadDetailVideos(stage: HTMLVideoElement | null, videos: Asset[], signal: AbortSignal): Promise<void> {
+  if (!stage || !videos.length) return Promise.resolve();
+  const player = stage;
+  const loaded = new Set<string>();
+  const unavailable = new Set<string>();
+  let pending: {url: string; controller: AbortController} | undefined;
+  let previousSource: string | null = null;
+
+  return new Promise<void>(resolve => {
+    function advance() {
+      if (signal.aborted || document.hidden || navigator.onLine === false) {
+        pending?.controller.abort();
+        return;
+      }
+      const current = player.getAttribute('src');
+      if (current !== previousSource && pending?.url === current) pending.controller.abort();
+      previousSource = current;
+      const nativeIdle = current && player.currentSrc === player.src &&
+        player.networkState === HTMLMediaElement.NETWORK_IDLE && player.readyState >= HTMLMediaElement.HAVE_METADATA;
+      const buffered = player.buffered;
+      if (nativeIdle && Number.isFinite(player.duration) && buffered.length === 1 &&
+          buffered.start(0) <= 0.01 && buffered.end(0) >= player.duration - 0.01) loaded.add(current);
+      if (pending) return;
+
+      const sources = videos.map(asset => productVideoSource(player, asset).url).filter((url): url is string => !!url);
+      if (sources.every(url => loaded.has(url))) { resolve(); return; }
+      // The visible player streams directly. Only fill its HTTP cache separately
+      // if the browser suspended the transfer before buffering the whole video.
+      const url = sources.find(url => !loaded.has(url) && !unavailable.has(url) && (url !== current || nativeIdle));
+      if (!url) return;
+      const controller = new AbortController();
+      pending = {url, controller};
+      void fetch(url, {signal: controller.signal, priority: 'low'}).then(async response => {
+        if (!response.ok || !response.body) throw new Error('Video preload failed');
+        // Drain to EOF without keeping another copy of the video in JS memory.
+        await response.body.pipeTo(new WritableStream());
+        loaded.add(url);
+      }).catch(() => {
+        if (controller.signal.aborted) return;
+        unavailable.add(url);
+        if (videos.some(asset => asset.av1?.url === url && asset.url !== url)) failedAv1.add(url);
+      }).finally(() => { pending = undefined; advance(); });
+    }
+
+    for (const type of ['loadstart', 'progress', 'loadedmetadata', 'loadeddata', 'suspend', 'canplaythrough', 'ended', 'error']) {
+      player.addEventListener(type, advance, {signal});
+    }
+    document.addEventListener('visibilitychange', advance, {signal});
+    window.addEventListener('offline', advance, {signal});
+    window.addEventListener('online', () => { unavailable.clear(); advance(); }, {signal});
+    signal.addEventListener('abort', () => pending?.controller.abort(), {once: true});
+    advance();
+  });
+}
+
 function warmPage(href: string): Promise<unknown> {
   // Swup must own the HTML cache so a click consumes the prefetched response.
   const swup = (window as any).swup;
