@@ -193,13 +193,8 @@ function __pickNextBookshelfAnim() {
   return window.__nextBookshelfAnim;
 }
 
-// 用隐藏 <video preload="auto"> 预热 R2 CDN 上的 cut-in mp4。
-// 浏览器发出与真正播放完全一致的 Range 媒体请求 → 数据进媒体缓存 → 播放必命中。
-// 之前尝试过 fetch+Blob URL 方案：fetch 要求 R2 返回 CORS 头（Access-Control-Allow-Origin），
-// 而 <video> 加载跨域媒体不需要 CORS。R2 bucket 当前未配 mp4 的 CORS → fetch 静默失败，
-// 播放时无缓存可用 → 3.5s 超时直接进书架（黑屏无动画）。回退为已验证可行的 <video> 预热。
-// 离屏隐藏预热确实会被部分浏览器限流（preload=auto 降级为 metadata），但即使只缓冲前几秒，
-// 与真正的播放 Range 请求缓存互通，仍能跳过首帧等待，消除"点完卡一会"的体感延时。
+// 用隐藏 <video preload="auto"> 预热 CDN 视频，入场时复用同一个元素和媒体请求。
+// 优先加载 WebM，浏览器不支持 AV1/Opus 或加载失败时使用同一角色的 MP4。
 function __warmVideo(url) {
   return new Promise(function(res) {
     try {
@@ -207,6 +202,11 @@ function __warmVideo(url) {
         return res();
       }
       var v = document.createElement('video');
+      var fallbackUrl = url.replace(/\.webm$/, '.mp4');
+      if (url !== fallbackUrl && !v.canPlayType('video/webm; codecs="av01.0.08M.08, opus"')) {
+        url = fallbackUrl;
+        window.__nextBookshelfAnim = url;
+      }
       v.muted = true;
       v.setAttribute('muted', '');
       v.setAttribute('playsinline', '');
@@ -216,11 +216,17 @@ function __warmVideo(url) {
       v.addEventListener('loadeddata', function () { res(); }, { once: true });
       v.addEventListener('error', function () {
         if (window.__warmVideoEl === v) {
+          if (url !== fallbackUrl) {
+            url = fallbackUrl;
+            window.__nextBookshelfAnim = url;
+            v.src = url;
+            return;
+          }
           window.__warmVideoEl = null;
           v.remove();
         }
         res();
-      }, { once: true });
+      });
       v.src = url;
       document.documentElement.appendChild(v);
       window.__warmVideoEl = v;
@@ -247,17 +253,17 @@ function scheduleNextBookshelfVideo() {
 // ──── 书架进入动画（随机角色 cut-in，每会话只播一次）────
 // 触发点：① Swup 切到 /novel/（page:view 钩子里调用）；② 直接打开/刷新 /novel/（下面 load 里调用）
 window.__bookshelfAnims = [
-  '/novel/animations/joker.mp4',
-  '/novel/animations/futaba.mp4',
-  '/novel/animations/twins.mp4',
-  '/novel/animations/kasumi.mp4',
-  '/novel/animations/haru.mp4',
-  '/novel/animations/ann.mp4',
-  '/novel/animations/muffin.mp4',
-  '/novel/animations/mona.mp4',
-  '/novel/animations/makoto.mp4',
-  '/novel/animations/bluehair.mp4',
-  '/novel/animations/blondehair.mp4'
+  '/novel/animations/joker.webm',
+  '/novel/animations/futaba.webm',
+  '/novel/animations/twins.webm',
+  '/novel/animations/kasumi.webm',
+  '/novel/animations/haru.webm',
+  '/novel/animations/ann.webm',
+  '/novel/animations/muffin.webm',
+  '/novel/animations/mona.webm',
+  '/novel/animations/makoto.webm',
+  '/novel/animations/bluehair.webm',
+  '/novel/animations/blondehair.webm'
 ];
 
 function revealBookshelf() {

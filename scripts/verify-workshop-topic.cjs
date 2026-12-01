@@ -250,13 +250,13 @@ test('direct mobile entry plays and rotates while the workshop requests fail', a
   try {
     await page.route(/\/ts\/print-workshop\.|\/workshop\/catalog\.json/, route => route.abort());
     await page.goto(topic);
-    await playing(page,'scene-loop-portrait-stream-v1.mp4');
+    await playing(page,'scene-loop-portrait-stream-v1.webm');
     assert.equal(await page.locator('[data-topic-video]').evaluate(v=>v.videoHeight),1280);
     await page.getByText('工坊脚本加载失败，请刷新页面重试。').waitFor();
     const fallback = page.locator('[data-topic-grid] a[data-topic-item]').first();
     assert.match(await fallback.getAttribute('href'), /\/prints\/detail\/\?id=/);
     await page.setViewportSize({width:844,height:390});
-    await playing(page,'scene-loop-wide-stream-v1.mp4');
+    await playing(page,'scene-loop-wide-stream-v1.webm');
   } finally { await page.close(); }
 });
 
@@ -264,7 +264,7 @@ test('mobile wallpaper keeps its crop when the visible area grows or shrinks', a
   const page = await browser.newPage(devices['iPhone 13']);
   try {
     await page.goto(topic);
-    await playing(page, 'scene-loop-portrait-stream-v1.mp4');
+    await playing(page, 'scene-loop-portrait-stream-v1.webm');
     const video = page.locator('[data-topic-video]');
     const bounds = await video.boundingBox();
     const source = await video.evaluate(element => element.currentSrc);
@@ -291,9 +291,9 @@ test('mobile wallpaper keeps its crop when the visible area grows or shrinks', a
 
 test('topic cards and details stay over the playing video on desktop and mobile', async () => {
   const cases = [
-    [devices['Desktop Chrome'], 'scene-loop-wide-stream-v1.mp4'],
-    [{...devices['iPhone 13'], viewport:{width:320,height:568}}, 'scene-loop-portrait-stream-v1.mp4'],
-    [{...devices['iPhone 13'], viewport:{width:844,height:390}}, 'scene-loop-wide-stream-v1.mp4'],
+    [devices['Desktop Chrome'], 'scene-loop-wide-stream-v1.webm'],
+    [{...devices['iPhone 13'], viewport:{width:320,height:568}}, 'scene-loop-portrait-stream-v1.webm'],
+    [{...devices['iPhone 13'], viewport:{width:844,height:390}}, 'scene-loop-wide-stream-v1.webm'],
   ];
   for (const [device, source] of cases) {
     const page = await browser.newPage(device);
@@ -519,7 +519,7 @@ test('home starts the video while workshop HTML is pending, reuses it and releas
       Object.defineProperty(navigator.connection, 'effectiveType', {get:()=> '4g'});
       const src = Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype, 'src');
       Object.defineProperty(HTMLMediaElement.prototype, 'src', {...src, set(url) {
-        if (this instanceof HTMLVideoElement && url.includes('scene-loop-portrait-stream-v1.mp4')) {
+        if (this instanceof HTMLVideoElement && url.includes('scene-loop-portrait-stream-v1.webm')) {
           (window.topicVideoStarts ??= []).push({
             element:this, path:location.pathname, preload:this.preload,
             coversReady:[...document.querySelectorAll('.m-home-track [aria-hidden="false"] .article-image img')]
@@ -531,13 +531,13 @@ test('home starts the video while workshop HTML is pending, reuses it and releas
       }});
     });
     await Promise.all([
-      page.waitForRequest(request => request.url().endsWith('/scene-loop-portrait-stream-v1.mp4')),
+      page.waitForRequest(request => request.url().endsWith('/scene-loop-portrait-stream-v1.webm')),
       page.goto(base+'/',{waitUntil:'domcontentloaded'})
     ]);
     await page.waitForFunction(()=>window.swupReady);
     await page.waitForFunction(()=>window.topicVideoStarts?.length);
     const workshopRequest = requests.indexOf('/prints/');
-    assert.ok(workshopRequest >= 0 && workshopRequest < requests.indexOf('/prints/expedition-33/scene-loop-portrait-stream-v1.mp4'));
+    assert.ok(workshopRequest >= 0 && workshopRequest < requests.indexOf('/prints/expedition-33/scene-loop-portrait-stream-v1.webm'));
     assert.ok(!requests.includes('/prints/expedition-33/'));
     assert.deepEqual(await page.evaluate(()=>{
       const {path, preload, coversReady, workshopCached} = window.topicVideoStarts[0];
@@ -552,7 +552,7 @@ test('home starts the video while workshop HTML is pending, reuses it and releas
     await page.waitForFunction(()=>window.topicVideoStarts[0].element.preload === 'auto');
     await page.waitForFunction(()=>window.swup.cache.get('/prints/expedition-33/'));
     await page.locator('.wk-topic-card').tap();
-    await playing(page,'scene-loop-portrait-stream-v1.mp4');
+    await playing(page,'scene-loop-portrait-stream-v1.webm');
     assert.ok(await page.locator('[data-topic-video]').evaluate(video =>
       window.topicVideoStarts.length === 1 && window.topicVideoStarts[0].element === video
     ));
@@ -569,20 +569,20 @@ test('desktop uses the compact wide source; mobile can retry another format on t
   const page = await browser.newPage();
   try {
     await page.goto(topic);
-    await playing(page,'scene-loop-wide-stream-v1.mp4');
+    await playing(page,'scene-loop-wide-stream-v1.webm');
   } finally { await page.close(); }
 
   const mobile = await browser.newPage(devices['iPhone 13']);
   const failures = new Set();
   try {
-    await mobile.route('**/scene-loop-portrait-stream-v1.mp4',route=>{
+    await mobile.route('**/scene-loop-portrait-stream-v1.webm',route=>{
       failures.add(new URL(route.request().url()).pathname.split('.').pop());
       return route.abort();
     });
     await mobile.goto(topic);
-    await playing(mobile,'scene-loop-portrait-2x.webm');
+    await playing(mobile,'scene-loop-portrait-stream-v1.mp4');
     assert.equal(await mobile.locator('video').evaluate(v=>new URL(v.currentSrc).origin),new URL(base).origin);
-    assert.deepEqual([...failures],['mp4']);
+    assert.deepEqual([...failures],['webm']);
   } finally { await mobile.close(); }
 });
 
@@ -608,7 +608,7 @@ test('the catalog waits for both cover decodes before warming only topic metadat
       window.warmedVideos = [];
       const src = Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype, 'src');
       Object.defineProperty(HTMLMediaElement.prototype, 'src', {...src, set(url) {
-        if (this instanceof HTMLVideoElement && url.endsWith('/scene-loop-portrait-stream-v1.mp4')) window.warmedVideos.push(this);
+        if (this instanceof HTMLVideoElement && url.endsWith('/scene-loop-portrait-stream-v1.webm')) window.warmedVideos.push(this);
         src.set.call(this, url);
       }});
     });
@@ -624,7 +624,7 @@ test('the catalog waits for both cover decodes before warming only topic metadat
     await page.locator('[data-catalog-topic]').focus();
     await page.waitForFunction(()=>window.warmedVideos[0].preload === 'auto');
     await page.locator('[data-catalog-topic]').tap();
-    await playing(page,'scene-loop-portrait-stream-v1.mp4');
+    await playing(page,'scene-loop-portrait-stream-v1.webm');
     assert.ok(await page.locator('[data-topic-video]').evaluate(video=>
       window.warmedVideos.length === 1 && window.warmedVideos[0] === video));
   } finally { await page.close(); }
@@ -650,7 +650,7 @@ test('the workshop topic is usable while its catalog and bundle requests are sti
     await page.waitForFunction(()=>document.querySelector('[data-catalog-lead] img')?.naturalWidth>0);
     assert.match(await lead.getAttribute('href'),/\/prints\/detail\/\?id=/);
     await page.locator('.wk-topic-card').tap();
-    await playing(page,'scene-loop-portrait-stream-v1.mp4');
+    await playing(page,'scene-loop-portrait-stream-v1.webm');
     await page.waitForFunction(()=>document.querySelector('[data-topic-music]')?.currentTime>.2);
     assert.match(await page.locator('[data-topic-music]').evaluate(audio=>audio.currentSrc),/\/lumiere-aac-v3\.m4a$/);
     const cards = page.locator('[data-topic-grid] a[data-topic-item]');
@@ -759,14 +759,14 @@ test('switching to 3G cancels pending background media but the chosen topic can 
   const page = await browser.newPage(devices['Pixel 7']);
   let releaseVideo;
   const held = new Promise(resolve=>{releaseVideo=resolve;});
-  const portrait = '**/scene-loop-portrait-stream-v1.mp4';
+  const portrait = '**/scene-loop-portrait-stream-v1.webm';
   try {
     await page.addInitScript(()=>{
       window.__networkForTopic='4g';
       Object.defineProperty(navigator.connection,'effectiveType',{get:()=>window.__networkForTopic});
       const src=Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype,'src');
       Object.defineProperty(HTMLMediaElement.prototype,'src',{...src,set(url){
-        if(this instanceof HTMLVideoElement && String(url).includes('scene-loop-portrait-stream-v1.mp4')) window.__firstTopicVideo ??= this;
+        if(this instanceof HTMLVideoElement && String(url).includes('scene-loop-portrait-stream-v1.webm')) window.__firstTopicVideo ??= this;
         src.set.call(this,url);
       }});
     });
@@ -780,7 +780,7 @@ test('switching to 3G cancels pending background media but the chosen topic can 
     releaseVideo();
     await page.locator('.m-home-track [aria-hidden="false"] .home-pinned-card .article-image a').tap();
     await page.locator('.wk-topic-card').tap();
-    await playing(page,'scene-loop-portrait-stream-v1.mp4');
+    await playing(page,'scene-loop-portrait-stream-v1.webm');
   } finally {releaseVideo();await page.close();}
 });
 
@@ -795,7 +795,7 @@ test('a failed background can be retried from its poster', async () => {
     assert.ok(await page.locator('[data-topic-poster]').isVisible());
     await page.unroute(media);
     await retry.tap();
-    await playing(page,'scene-loop-portrait-stream-v1.mp4');
+    await playing(page,'scene-loop-portrait-stream-v1.webm');
     assert.ok(await retry.isHidden());
   } finally { await page.close(); }
 });
@@ -815,6 +815,6 @@ test('a tap starts the background when the browser denies autoplay', async () =>
     });
     await page.goto(topic);
     await page.getByRole('button',{name:'播放背景视频'}).tap();
-    await playing(page,'scene-loop-portrait-stream-v1.mp4');
+    await playing(page,'scene-loop-portrait-stream-v1.webm');
   } finally { await page.close(); }
 });

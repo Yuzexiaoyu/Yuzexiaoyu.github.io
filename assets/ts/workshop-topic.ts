@@ -22,13 +22,10 @@ function portraitQuery(template: HTMLTemplateElement) {
   return matchMedia(template.content.querySelector('source[media]')?.getAttribute('media') || '(max-width: 80lvh)');
 }
 
-function selectCandidates(template: HTMLTemplateElement, video: HTMLVideoElement, mobile: boolean, tall: boolean) {
-  const supported = Array.from(template.content.querySelectorAll('source'))
-    .filter(source => Boolean(source.media) === tall && video.canPlayType(source.type));
-  const urls = supported.map(source => new URL(source.getAttribute('src')!, document.baseURI));
-  const mp4 = urls[supported.findIndex(source => source.type.startsWith('video/mp4'))];
-  const candidates = mobile && mp4 ? [mp4, ...urls.filter(url => url !== mp4)] : urls;
-  return candidates.map(url => url.href);
+function selectCandidates(template: HTMLTemplateElement, video: HTMLVideoElement, tall: boolean) {
+  return Array.from(template.content.querySelectorAll('source'))
+    .filter(source => Boolean(source.media) === tall && video.canPlayType(source.type))
+    .map(source => new URL(source.getAttribute('src')!, document.baseURI).href);
 }
 
 function findTopic(root: ParentNode): Topic | undefined {
@@ -40,7 +37,7 @@ function warmVideo(topic: Topic, preload: 'metadata' | 'auto') {
   const current = warmed?.path === topic.url.pathname ? warmed.video : undefined;
   const video = current || document.createElement('video');
   const mobile = document.documentElement.dataset.ui === 'mobile';
-  const [source] = selectCandidates(topic.sources, video, mobile, mobile && portraitQuery(topic.sources).matches);
+  const [source] = selectCandidates(topic.sources, video, mobile && portraitQuery(topic.sources).matches);
   if (!source) return;
   if (current?.src === source) {
     if (preload === 'auto') current.preload = 'auto';
@@ -206,7 +203,7 @@ function mount(root: HTMLElement) {
     const tall = mobile && portrait.matches;
     poster.src = (tall && tallPoster) || widePoster;
     poster.hidden = !mobile;
-    candidates = selectCandidates(template, video, mobile, tall);
+    candidates = selectCandidates(template, video, tall);
     index = 0;
     loadCandidate();
   }

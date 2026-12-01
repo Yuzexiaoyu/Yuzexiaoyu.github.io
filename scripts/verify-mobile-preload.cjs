@@ -172,7 +172,7 @@ async function ready(page, targets) {
         await page.waitForFunction(()=>window.swupReady && document.querySelector('.home-article-list .article-image img[loading="eager"]'));
         const workshopPage = r => r.type==='Fetch' && new URL(r.url).pathname==='/prints/';
         const workshop = r => r.url.endsWith('/workshop/catalog.json') || r.url.includes('/ts/print-workshop.') || workshopPage(r);
-        const videoPath = '/prints/expedition-33/scene-loop-'+(device ? 'portrait' : 'wide')+'-stream-v1.mp4';
+        const videoPath = '/prints/expedition-33/scene-loop-'+(device ? 'portrait' : 'wide')+'-stream-v1.webm';
         const video = r => new URL(r.url).pathname===videoPath;
         const article = r => r.type==='Fetch' && new URL(r.url).pathname.startsWith('/p/');
         assert.ok(requests.some(r=>r.type==='Image' && r.url.includes('/p/')));
@@ -202,7 +202,7 @@ async function ready(page, targets) {
       try {
         await page.route('**/lighthouse.webp', async route=>{await held;await route.continue().catch(()=>{});});
         await Promise.all([
-          page.waitForRequest(request=>request.url().endsWith('/scene-loop-portrait-stream-v1.mp4')),
+          page.waitForRequest(request=>request.url().endsWith('/scene-loop-portrait-stream-v1.webm')),
           page.goto(base+'/',{waitUntil:'domcontentloaded'})
         ]);
         const cover = '.m-home-track [aria-hidden="false"] img[src$="/lighthouse.webp"]';

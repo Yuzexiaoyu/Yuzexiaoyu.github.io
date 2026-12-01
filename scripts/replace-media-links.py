@@ -41,9 +41,9 @@ def replace_links(html_file, new_domain, public_dir):
             return f"fetch({match.group(1)}{new_domain}{match.group(2)}"
         raw_content = novel_fetch_pattern.sub(replace_novel_fetch, raw_content)
 
-        # 匹配 JS 数组里的书架进入动画路径字面量：'/novel/animations/xxx.mp4'
+        # 匹配 JS 数组里的书架进入动画路径字面量：'/novel/animations/xxx.webm'
         # （script.html 里的 window.__bookshelfAnims 列表，需同步重写到 R2 CDN）
-        anim_pattern = re.compile(r"""(['"])(/novel/animations/[^"']+\.mp4)\1""")
+        anim_pattern = re.compile(r"""(['"])(/novel/animations/[^"']+\.(?:webm|mp4))\1""")
         def replace_anim_path(match):
             nonlocal changed
             changed = True
