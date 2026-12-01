@@ -631,10 +631,18 @@ test('the catalog waits for both cover decodes before warming only topic metadat
 });
 
 test('the workshop topic is usable while its catalog and bundle requests are still pending', async () => {
-  const page = await browser.newPage(devices['iPhone 13']);
+  const page = await browser.newPage({...devices['iPhone 13'], reducedMotion:'no-preference'});
   let release;
   const held = new Promise(resolve => { release = resolve; });
   try {
+    await page.addInitScript(() => {
+      window.topicCardEntrances = [];
+      document.addEventListener('animationend', event => {
+        if (event.animationName === 'wk-topic-card-enter' && event.target.matches('[data-topic-item]')) {
+          window.topicCardEntrances.push(event.target.dataset.topicItem);
+        }
+      });
+    });
     await page.route(/\/ts\/print-workshop\.|\/workshop\/catalog\.json/, async route => {
       await held;
       await route.continue().catch(() => {});
@@ -660,10 +668,17 @@ test('the workshop topic is usable while its catalog and bundle requests are sti
     });
     assert.deepEqual(before.map(item=>item.price), ['¥15', '¥15']);
     assert.ok(before.every(item=>new URL(item.url).searchParams.get('from') === 'expedition-33'));
+    await page.waitForFunction(() => window.topicCardEntrances.length >= window.topicSeeds.length, null, {timeout: 3000});
+    assert.deepEqual(await page.evaluate(() => window.topicCardEntrances), before.map(item=>new URL(item.url).searchParams.get('id')));
     release();
     await page.waitForFunction(()=>window.topicSeeds.every(([card])=>card.hasAttribute('aria-controls')));
     assert.ok(await cards.evaluateAll(nodes=>nodes.every((card,i)=>card === window.topicSeeds[i][0] &&
       card.querySelector('img') === window.topicSeeds[i][1])));
+    await cards.first().tap();
+    await page.locator('[data-topic-inline]').waitFor({state:'visible'});
+    await page.goBack();
+    await cards.first().waitFor({state:'visible'});
+    assert.deepEqual(await cards.evaluateAll(nodes=>nodes.map(card=>getComputedStyle(card).animationName)), ['none', 'none']);
   } finally { release(); await page.close(); }
 });
 

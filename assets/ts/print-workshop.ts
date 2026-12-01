@@ -75,14 +75,12 @@ function renderCards(list: HTMLElement, items: Entry[], inTopic = false) {
   const seeds = new Map(Array.from(list.querySelectorAll<HTMLAnchorElement>('[data-catalog-lead], [data-topic-item]'))
     .map(card => [card.dataset.catalogId ?? card.dataset.topicItem, card]));
   const template = document.createElement('template');
-  const added: HTMLElement[] = [];
   let next = list.firstElementChild;
   items.forEach((entry, index) => {
     let card = hydrateCard(seeds.get(entry.id), entry);
     if (!card) {
       template.innerHTML = entryCard(entry, index, inTopic);
       card = template.content.firstElementChild as HTMLAnchorElement;
-      added.push(card);
     }
     if (inTopic) card.dataset.entryKind = entry.kind;
     card.style.setProperty('--card-index', String(index));
@@ -94,7 +92,6 @@ function renderCards(list: HTMLElement, items: Entry[], inTopic = false) {
     next = next.nextElementSibling;
     stale.remove();
   }
-  return added;
 }
 
 async function catalog(root: HTMLElement, signal: AbortSignal) {
@@ -130,21 +127,8 @@ async function topic(root: HTMLElement, signal: AbortSignal, addToCart: AddToCar
     const {entries} = await api<{entries: Entry[]}>('/api/catalog', signal);
     if (signal.aborted) return;
     const items = entries.filter(entry => topicId && entry.topic === topicId && entry.status === 'published');
-    const added = renderCards(grid, items, true);
+    renderCards(grid, items, true);
     if (!items.length) grid.innerHTML = '<p class="wk-topic-status">暂无上架物品</p>';
-    if (topicId === 'expedition-33') {
-      added.forEach((card, index) => {
-        card.animate?.([
-          {opacity: 0, transform: 'translateY(8px)'},
-          {opacity: 1, transform: 'none'},
-        ], {
-          duration: 420,
-          delay: Math.min(index, 4) * 72,
-          easing: 'cubic-bezier(.2,.7,.35,1)',
-          fill: 'backwards',
-        });
-      });
-    }
     bindTopicDetails(root, grid, items, signal, addToCart);
   } catch (error) {
     if (!signal.aborted && !abortError(error)) {
@@ -214,6 +198,8 @@ function bindTopicDetails(root: HTMLElement, grid: HTMLElement, items: Entry[], 
       dialog.showModal();
       dialog.scrollTop = 0;
     } else {
+      // Showing the list again after an inline detail should not replay its entrance.
+      grid.classList.add('is-entrance-complete');
       showInline(true);
     }
     void detail(panel, active.signal, addToCart, entry);
