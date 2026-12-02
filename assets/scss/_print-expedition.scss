@@ -91,10 +91,13 @@ body.template-workshop {
 
   [data-topic="expedition-33"]:not(:has([data-topic-detail][open])) [data-topic-grid] {
     > [data-topic-item] {
-      animation: wk-topic-card-enter 900ms cubic-bezier(.2,.6,.3,1) backwards;
-      animation-delay: calc(160ms + Min(var(--card-index, 0) * 140ms, 420ms));
+      --topic-card-duration: 900ms;
+      animation: wk-topic-card-enter var(--topic-card-duration) cubic-bezier(.2,.6,.3,1) backwards;
+      animation-delay: calc(160ms + var(--card-index, 0) * var(--topic-card-duration));
       @media (prefers-reduced-motion: reduce) {
-        animation: wk-topic-cover-enter 320ms ease-out backwards;
+        --topic-card-duration: 320ms;
+        animation-name: wk-topic-cover-enter;
+        animation-timing-function: ease-out;
       }
       &[data-topic-entrance-pending] {
         animation: none;

@@ -630,17 +630,19 @@ test('the catalog waits for both cover decodes before warming only topic metadat
   } finally { await page.close(); }
 });
 
-test('topic cards have a staggered entrance on a direct visit with JavaScript disabled', async () => {
+test('topic cards enter one at a time on a direct visit with JavaScript disabled', async () => {
   const page = await browser.newPage({javaScriptEnabled:false, reducedMotion:'no-preference'});
   try {
     await page.goto(topic, {waitUntil:'domcontentloaded'});
     const styles = await page.locator('[data-topic-item]').evaluateAll(cards => cards.map(card => {
       const style = getComputedStyle(card);
-      return [style.animationName, parseFloat(style.animationDelay), style.animationPlayState];
+      return {name:style.animationName, delay:parseFloat(style.animationDelay), duration:parseFloat(style.animationDuration)};
     }));
     assert.ok(styles.length >= 2);
-    assert.ok(styles.every(([name, , state]) => name === 'wk-topic-card-enter' && state === 'running'));
-    assert.ok(styles[1][1] > styles[0][1]);
+    assert.ok(styles.every(style => style.name === 'wk-topic-card-enter' && style.duration > 0));
+    for (let i = 1; i < styles.length; i++) {
+      assert.ok(styles[i].delay >= styles[i-1].delay + styles[i-1].duration);
+    }
   } finally { await page.close(); }
 });
 
@@ -651,9 +653,22 @@ async function waitForTopicCardFade(page) {
     const left = Number(getComputedStyle(first).opacity);
     const right = Number(getComputedStyle(second).opacity);
     const box = first.getBoundingClientRect();
-    return left > right && right > 0 && left < 1 &&
+    return left > 0 && left < 1 && right === 0 &&
       first.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2));
   }, null, {timeout: 5000});
+  const frames = await page.evaluate(() => new Promise(resolve => {
+    const [first, second] = document.querySelectorAll('[data-topic-item]');
+    function sample() {
+      const left = Number(getComputedStyle(first).opacity);
+      const right = Number(getComputedStyle(second).opacity);
+      if (right > 0 || performance.now() > deadline) resolve({left,right});
+      else requestAnimationFrame(sample);
+    }
+    const deadline = performance.now() + 3000;
+    sample();
+  }));
+  assert.equal(frames.left, 1, 'first card must be opaque before the second starts');
+  assert.ok(frames.right > 0 && frames.right < 1, 'second card must have its own visible fade');
   await page.waitForFunction(() => [...document.querySelectorAll('[data-topic-item]')].every(card => getComputedStyle(card).opacity === '1'));
 }
 
@@ -684,6 +699,7 @@ test('reduced motion reveals topic cards with opacity only', async () => {
       const {opacity, transform} = getComputedStyle(card);
       return Number(opacity) > 0 && Number(opacity) < 1 && transform === 'none';
     }, null, {timeout:3000});
+    await waitForTopicCardFade(page);
   } finally { await page.close(); }
 });
 
