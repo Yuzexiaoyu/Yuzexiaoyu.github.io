@@ -198,8 +198,6 @@ function bindTopicDetails(root: HTMLElement, grid: HTMLElement, items: Entry[], 
       dialog.showModal();
       dialog.scrollTop = 0;
     } else {
-      // Showing the list again after an inline detail should not replay its entrance.
-      grid.classList.add('is-entrance-complete');
       showInline(true);
     }
     void detail(panel, active.signal, addToCart, entry);

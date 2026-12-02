@@ -644,7 +644,50 @@ test('topic cards have a staggered entrance on a direct visit with JavaScript di
   } finally { await page.close(); }
 });
 
-test('topic cards below the viewport fade in when reached from the workshop', async () => {
+async function waitForTopicCardFade(page) {
+  await page.waitForFunction(() => {
+    const [first, second] = document.querySelectorAll('[data-topic-item]');
+    if (!first || !second) return false;
+    const left = Number(getComputedStyle(first).opacity);
+    const right = Number(getComputedStyle(second).opacity);
+    const box = first.getBoundingClientRect();
+    return left > right && right > 0 && left < 1 &&
+      first.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2));
+  }, null, {timeout: 5000});
+  await page.waitForFunction(() => [...document.querySelectorAll('[data-topic-item]')].every(card => getComputedStyle(card).opacity === '1'));
+}
+
+test('desktop topic cards fade on entry and each time a detail closes', async () => {
+  const page = await browser.newPage({reducedMotion:'no-preference'});
+  try {
+    await page.goto(topic, {waitUntil:'domcontentloaded'});
+    await waitForTopicCardFade(page);
+    const cards = page.locator('[data-topic-item]');
+    for (const card of [cards.first(), cards.nth(1)]) {
+      await card.click();
+      await page.locator('[data-close-topic-detail]').click();
+      await waitForTopicCardFade(page);
+    }
+    await page.locator('[data-topic-back-workshop]').click();
+    await page.locator('[data-catalog-topic]').click();
+    await waitForTopicCardFade(page);
+  } finally { await page.close(); }
+});
+
+test('reduced motion reveals topic cards with opacity only', async () => {
+  const page = await browser.newPage({reducedMotion:'reduce'});
+  try {
+    await page.goto(topic, {waitUntil:'domcontentloaded'});
+    await page.waitForFunction(() => {
+      const card = document.querySelector('[data-topic-item]');
+      if (!card) return false;
+      const {opacity, transform} = getComputedStyle(card);
+      return Number(opacity) > 0 && Number(opacity) < 1 && transform === 'none';
+    }, null, {timeout:3000});
+  } finally { await page.close(); }
+});
+
+test('topic cards below the viewport fade in on each scroll into view', async () => {
   const page = await browser.newPage({...devices['iPhone 13'], reducedMotion:'no-preference'});
   try {
     await page.goto(base + '/prints/', {waitUntil:'domcontentloaded'});
@@ -653,16 +696,13 @@ test('topic cards below the viewport fade in when reached from the workshop', as
     await page.locator('[data-catalog-topic]').tap();
     const cards = page.locator('[data-topic-item]');
     await cards.first().waitFor();
-    assert.ok(await cards.evaluateAll(nodes => nodes.every(card => {
-      const style = getComputedStyle(card);
-      return card.getBoundingClientRect().top >= innerHeight && style.animationPlayState === 'paused' && style.opacity === '0';
-    })));
-    await cards.first().evaluate(card => card.scrollIntoView({block:'center', behavior:'instant'}));
-    await page.waitForFunction(() => {
-      const [left, right] = [...document.querySelectorAll('[data-topic-item]')].map(card => Number(getComputedStyle(card).opacity));
-      return left > right && right > 0 && left < 1;
-    });
-    await page.waitForFunction(() => [...document.querySelectorAll('[data-topic-item]')].every(card => getComputedStyle(card).opacity === '1'));
+    for (let visit = 0; visit < 2; visit++) {
+      await page.evaluate(() => window.scrollTo({top:0, behavior:'instant'}));
+      await page.waitForFunction(() => [...document.querySelectorAll('[data-topic-item]')].every(card =>
+        card.getBoundingClientRect().top >= innerHeight && getComputedStyle(card).opacity === '0'));
+      await cards.first().evaluate(card => card.scrollIntoView({block:'center', behavior:'instant'}));
+      await waitForTopicCardFade(page);
+    }
   } finally { await page.close(); }
 });
 
@@ -737,9 +777,7 @@ test('the workshop topic is usable while its catalog and bundle requests are sti
     await page.locator('[data-topic-inline]').waitFor({state:'visible'});
     await page.goBack();
     await cards.first().waitFor({state:'visible'});
-    assert.deepEqual(await cards.evaluateAll(nodes=>nodes.map(card=>[
-      getComputedStyle(card).animationName, getComputedStyle(card.querySelector('img')).animationName,
-    ])), [['none', 'none'], ['none', 'none']]);
+    await waitForTopicCardFade(page);
   } finally { releaseLeftCover(); releaseRightCover(); release(); await page.close(); }
 });
 

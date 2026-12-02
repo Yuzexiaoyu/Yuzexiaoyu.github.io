@@ -138,27 +138,30 @@ function prepareTopicCards(root: HTMLElement, signal: AbortSignal) {
   const grid = root.querySelector<HTMLElement>('[data-topic-grid]');
   if (!grid) return;
 
-  // Hold offscreen cards at their first frame, including cards inserted by the local catalog.
-  const entrances = typeof IntersectionObserver === 'undefined' ? null : new IntersectionObserver((entries, observer) => {
-    const visible = entries.filter(entry => entry.isIntersecting);
-    if (!visible.length) return;
-    requestAnimationFrame(() => {
-      if (signal.aborted) return;
-      for (const {target} of visible) {
-        target.removeAttribute('data-topic-entrance-pending');
-        observer.unobserve(target);
+  const entrances = typeof IntersectionObserver === 'undefined' ? null : new IntersectionObserver(entries => {
+    if (signal.aborted || document.hidden) return;
+    for (const entry of entries) {
+      if (!entry.isIntersecting) entry.target.setAttribute('data-topic-entrance-pending', '');
+      else if (entry.intersectionRatio >= 0.2 || entry.intersectionRect.height >= (entry.rootBounds?.height ?? Infinity)) {
+        entry.target.removeAttribute('data-topic-entrance-pending');
       }
-    });
-  });
+    }
+  }, {threshold: [0, 0.2]});
+  function observeEntrance(card: HTMLElement) {
+    if (!entrances) return;
+    card.setAttribute('data-topic-entrance-pending', '');
+    if (!document.hidden) entrances.observe(card);
+  }
+  const resetEntrances = () => {
+    entrances?.disconnect();
+    grid.querySelectorAll<HTMLElement>('[data-topic-item]').forEach(observeEntrance);
+  };
   const seen = new WeakSet<HTMLElement>();
   const prepareCards = () => {
     for (const card of grid.querySelectorAll<HTMLElement>('[data-topic-item]')) {
       if (seen.has(card)) continue;
       seen.add(card);
-      if (entrances) {
-        card.setAttribute('data-topic-entrance-pending', '');
-        entrances.observe(card);
-      }
+      observeEntrance(card);
       const cover = card.querySelector<HTMLImageElement>('.wk-card-image > img');
       if (!cover) continue;
       if (cover.complete && cover.naturalWidth) {
@@ -175,6 +178,8 @@ function prepareTopicCards(root: HTMLElement, signal: AbortSignal) {
 
   const observer = new MutationObserver(prepareCards);
   observer.observe(grid, {childList: true});
+  document.addEventListener('visibilitychange', resetEntrances, {signal});
+  window.addEventListener('pageshow', event => { if (event.persisted) resetEntrances(); }, {signal});
   signal.addEventListener('abort', () => {
     observer.disconnect();
     entrances?.disconnect();
