@@ -630,6 +630,42 @@ test('the catalog waits for both cover decodes before warming only topic metadat
   } finally { await page.close(); }
 });
 
+test('topic cards have a staggered entrance on a direct visit with JavaScript disabled', async () => {
+  const page = await browser.newPage({javaScriptEnabled:false, reducedMotion:'no-preference'});
+  try {
+    await page.goto(topic, {waitUntil:'domcontentloaded'});
+    const styles = await page.locator('[data-topic-item]').evaluateAll(cards => cards.map(card => {
+      const style = getComputedStyle(card);
+      return [style.animationName, parseFloat(style.animationDelay), style.animationPlayState];
+    }));
+    assert.ok(styles.length >= 2);
+    assert.ok(styles.every(([name, , state]) => name === 'wk-topic-card-enter' && state === 'running'));
+    assert.ok(styles[1][1] > styles[0][1]);
+  } finally { await page.close(); }
+});
+
+test('topic cards below the viewport fade in when reached from the workshop', async () => {
+  const page = await browser.newPage({...devices['iPhone 13'], reducedMotion:'no-preference'});
+  try {
+    await page.goto(base + '/prints/', {waitUntil:'domcontentloaded'});
+    await page.waitForFunction(() => window.swupReady);
+    await page.addStyleTag({content:'.wk-topic-scene > .wk-topic-items { margin-top: 110vh !important; }'});
+    await page.locator('[data-catalog-topic]').tap();
+    const cards = page.locator('[data-topic-item]');
+    await cards.first().waitFor();
+    assert.ok(await cards.evaluateAll(nodes => nodes.every(card => {
+      const style = getComputedStyle(card);
+      return card.getBoundingClientRect().top >= innerHeight && style.animationPlayState === 'paused' && style.opacity === '0';
+    })));
+    await cards.first().evaluate(card => card.scrollIntoView({block:'center', behavior:'instant'}));
+    await page.waitForFunction(() => {
+      const [left, right] = [...document.querySelectorAll('[data-topic-item]')].map(card => Number(getComputedStyle(card).opacity));
+      return left > right && right > 0 && left < 1;
+    });
+    await page.waitForFunction(() => [...document.querySelectorAll('[data-topic-item]')].every(card => getComputedStyle(card).opacity === '1'));
+  } finally { await page.close(); }
+});
+
 test('the workshop topic is usable while its catalog and bundle requests are still pending', async () => {
   const page = await browser.newPage({...devices['iPhone 13'], reducedMotion:'no-preference'});
   let release;

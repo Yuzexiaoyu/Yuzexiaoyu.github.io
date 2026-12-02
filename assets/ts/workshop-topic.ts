@@ -138,11 +138,29 @@ function prepareTopicCards(root: HTMLElement, signal: AbortSignal) {
   const grid = root.querySelector<HTMLElement>('[data-topic-grid]');
   if (!grid) return;
 
-  const seen = new WeakSet<HTMLImageElement>();
-  const prepareCovers = () => {
-    for (const cover of grid.querySelectorAll<HTMLImageElement>('[data-topic-item] .wk-card-image > img')) {
-      if (seen.has(cover)) continue;
-      seen.add(cover);
+  // Hold offscreen cards at their first frame, including cards inserted by the local catalog.
+  const entrances = typeof IntersectionObserver === 'undefined' ? null : new IntersectionObserver((entries, observer) => {
+    const visible = entries.filter(entry => entry.isIntersecting);
+    if (!visible.length) return;
+    requestAnimationFrame(() => {
+      if (signal.aborted) return;
+      for (const {target} of visible) {
+        target.removeAttribute('data-topic-entrance-pending');
+        observer.unobserve(target);
+      }
+    });
+  });
+  const seen = new WeakSet<HTMLElement>();
+  const prepareCards = () => {
+    for (const card of grid.querySelectorAll<HTMLElement>('[data-topic-item]')) {
+      if (seen.has(card)) continue;
+      seen.add(card);
+      if (entrances) {
+        card.setAttribute('data-topic-entrance-pending', '');
+        entrances.observe(card);
+      }
+      const cover = card.querySelector<HTMLImageElement>('.wk-card-image > img');
+      if (!cover) continue;
       if (cover.complete && cover.naturalWidth) {
         if (cover.dataset.topicCover === 'pending') delete cover.dataset.topicCover;
         continue;
@@ -155,11 +173,14 @@ function prepareTopicCards(root: HTMLElement, signal: AbortSignal) {
     }
   };
 
-  grid.classList.add('is-revealing-cards');
-  const observer = new MutationObserver(prepareCovers);
+  const observer = new MutationObserver(prepareCards);
   observer.observe(grid, {childList: true});
-  signal.addEventListener('abort', () => observer.disconnect(), {once:true});
-  prepareCovers();
+  signal.addEventListener('abort', () => {
+    observer.disconnect();
+    entrances?.disconnect();
+    grid.querySelectorAll('[data-topic-entrance-pending]').forEach(card => card.removeAttribute('data-topic-entrance-pending'));
+  }, {once:true});
+  prepareCards();
 }
 
 function mount(root: HTMLElement) {
