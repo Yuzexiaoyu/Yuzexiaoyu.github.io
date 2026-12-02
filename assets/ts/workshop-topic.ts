@@ -4,8 +4,21 @@ import {canPreload, cancelPreloadOnPause} from './preload-policy';
 let mounted: HTMLElement | null = null;
 let controller: AbortController | undefined;
 type Topic = {url: URL; sources: HTMLTemplateElement};
-let catalog: {root: HTMLElement; topic: Topic | undefined; events: AbortController} | undefined;
+type CoverUrls = (string | null | undefined)[];
+let catalog: {root: HTMLElement; topic: Topic | undefined; events: AbortController; itemCovers: CoverUrls} | undefined;
 let warmed: {path: string; video: HTMLVideoElement; navigating: boolean} | undefined;
+const covers = new Map<string, HTMLImageElement>();
+
+function preloadItemCovers(urls: CoverUrls) {
+  for (const url of urls) {
+    if (!url || covers.has(url)) continue;
+    const image = new Image();
+    image.fetchPriority = 'low';
+    image.onerror = () => covers.delete(url);
+    covers.set(url, image);
+    image.src = url;
+  }
+}
 
 function releaseVideo(video: HTMLVideoElement) {
   video.removeAttribute('src');
@@ -79,24 +92,27 @@ function prepareCatalog(root: HTMLElement) {
   const topic = findTopic(root);
   const events = new AbortController();
   const {signal} = events;
-  catalog = {root, topic, events};
+  const sources = root.querySelector<HTMLTemplateElement>('[data-topic-item-covers]');
+  const view = catalog = {root, topic, events, itemCovers: Array.from(sources?.content.querySelectorAll('img') ?? [], image => image.src)};
   primeTopicMusic(root, signal);
   const card = root.querySelector<HTMLAnchorElement>('[data-catalog-topic]');
   const poster = card?.querySelector('img');
   const entries = root.querySelector<HTMLElement>('[data-catalog-entries]');
   if (!topic || !card || !poster || !entries) return;
 
-  // The public version already has a cover. The local catalog inserts it after its API responds.
-  let first: HTMLImageElement | null = null;
+  // The local catalog adds its first card after the API responds.
+  let first: HTMLImageElement | null | undefined;
   const waitForCovers = () => {
     const image = entries.querySelector<HTMLImageElement>('.wk-card img');
-    if (!image || image === first) return;
+    if (image === first || (!image && entries.querySelector('[data-catalog-status]'))) return;
     first = image;
-    void Promise.all([image.decode(), poster.decode()]).then(() => {
-      if (signal.aborted || !root.isConnected || image !== first || !root.contains(image)) return;
+    const firstCovers = image ? [image, poster] : [poster];
+    void Promise.allSettled(firstCovers.map(cover => cover.decode())).then(results => {
+      if (signal.aborted || !root.isConnected || image !== first || (image && !root.contains(image))) return;
       observer.disconnect();
-      if (canPreload()) warmVideo(topic, 'metadata');
-    }).catch(() => {});
+      preloadItemCovers(view.itemCovers);
+      if (image && results.every(result => result.status === 'fulfilled') && canPreload()) warmVideo(topic, 'metadata');
+    });
   };
   const observer = new MutationObserver(waitForCovers);
   observer.observe(entries, {childList: true, subtree: true});
@@ -116,6 +132,10 @@ function prepareCatalog(root: HTMLElement) {
       warmVideo(topic, 'auto');
     }
   }, {signal});
+}
+
+function setCatalogItemCovers(root: HTMLElement, urls: CoverUrls) {
+  if (catalog?.root === root) catalog.itemCovers = urls;
 }
 
 function destroy(nextUrl?: string) {
@@ -238,4 +258,4 @@ cancelPreloadOnPause(() => {
   if (warmed && !warmed.navigating) discardWarmVideo();
 });
 
-(window as any).WorkshopTopic = {mount, destroy, prepareCatalog, preloadHomePage, preloadHomeVideo};
+(window as any).WorkshopTopic = {mount, destroy, prepareCatalog, setCatalogItemCovers, preloadHomePage, preloadHomeVideo};

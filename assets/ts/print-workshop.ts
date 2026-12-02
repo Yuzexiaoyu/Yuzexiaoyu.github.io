@@ -51,8 +51,9 @@ function entryCard(entry: Entry, index: number, inTopic = false): string {
   const price = `<span class="wk-card-price">${entryCardPrice(entry)}</span>`;
   const priceLine = inTopic && entry.topic === 'expedition-33'
     ? `<div class="exp33-price-line"><span>售价</span>${price}</div>` : price;
+  const leadCover = index < (inTopic ? 2 : 1);
   return `<a class="wk-card" data-workshop-item ${inTopic ? `data-topic-item="${e(entry.id)}" data-entry-kind="${e(entry.kind)}"` : ''} href="/prints/detail/?${e(query.toString())}" style="--card-index:${index}">
-    <div class="wk-card-image"><img src="${e(entry.images[0]?.url)}" alt="${e(entry.name)}" loading="${index < 2 ? 'eager' : 'lazy'}" fetchpriority="${index === 0 ? 'high' : 'auto'}" decoding="async">${badge ? `<span class="wk-badge">${badge}</span>` : ''}</div>
+    <div class="wk-card-image"><img src="${e(entry.images[0]?.url)}" alt="${e(entry.name)}" loading="${leadCover ? 'eager' : 'lazy'}" fetchpriority="${leadCover ? 'high' : 'low'}" decoding="async">${badge ? `<span class="wk-badge">${badge}</span>` : ''}</div>
     <div class="wk-card-info"><div><${heading}>${e(entry.name)}</${heading}></div>${priceLine}</div>
   </a>`;
 }
@@ -105,6 +106,10 @@ async function catalog(root: HTMLElement, signal: AbortSignal) {
   try {
     const {entries} = await api<{entries: Entry[]}>('/api/catalog', signal);
     if (signal.aborted) return;
+    if (topicCard && root.dataset.workshopSource === 'local') {
+      const covers = topicEntries(entries, 'expedition-33').slice(0, 2).map(entry => entry.images[0]?.url);
+      w.WorkshopTopic?.setCatalogItemCovers(root, covers);
+    }
     const items = catalogEntries(entries, root.dataset.catalogHidden?.split(' ') ?? []);
     renderCards(list, items);
     if (!items.length && !topicCard) list.innerHTML = empty('新的创作，正在路上','<p>首批内容整理中，稍后再来看看。</p>');
@@ -119,6 +124,10 @@ async function catalog(root: HTMLElement, signal: AbortSignal) {
   }
 }
 
+function topicEntries(entries: Entry[], topicId: string | undefined) {
+  return entries.filter(entry => topicId && entry.topic === topicId && entry.status === 'published');
+}
+
 async function topic(root: HTMLElement, signal: AbortSignal, addToCart: AddToCart) {
   const grid = root.querySelector<HTMLElement>('[data-topic-grid]');
   if (!grid) return;
@@ -126,7 +135,7 @@ async function topic(root: HTMLElement, signal: AbortSignal, addToCart: AddToCar
   try {
     const {entries} = await api<{entries: Entry[]}>('/api/catalog', signal);
     if (signal.aborted) return;
-    const items = entries.filter(entry => topicId && entry.topic === topicId && entry.status === 'published');
+    const items = topicEntries(entries, topicId);
     renderCards(grid, items, true);
     w.WorkshopIntro?.refresh?.(root);
     if (!items.length) grid.innerHTML = '<p class="wk-topic-status">暂无上架物品</p>';

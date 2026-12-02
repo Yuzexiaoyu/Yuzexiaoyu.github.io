@@ -44,7 +44,7 @@
                href="{{ "prints/detail/" | relURL }}?id={{ .id | urlquery }}&amp;from=expedition-33" style="--card-index:{{ $index }}">
               <div class="wk-card-image">
                 {{ range first 1 .images }}
-                  <img src="{{ (strings.TrimPrefix "/" .url) | absURL }}" alt="" loading="{{ if lt $index 2 }}eager{{ else }}lazy{{ end }}" fetchpriority="{{ if eq $index 0 }}high{{ else }}auto{{ end }}" decoding="async">
+                  <img src="{{ (strings.TrimPrefix "/" .url) | absURL }}" alt="" loading="{{ if lt $index 2 }}eager{{ else }}lazy{{ end }}" fetchpriority="{{ if lt $index 2 }}high{{ else }}auto{{ end }}" decoding="async">
                 {{ end }}
                 {{ if .is_demo }}<span class="wk-badge">演示内容</span>{{ end }}
               </div>

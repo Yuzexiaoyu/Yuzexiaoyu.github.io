@@ -586,9 +586,71 @@ test('desktop uses the compact wide source; mobile can retry another format on t
   } finally { await mobile.close(); }
 });
 
-test('the catalog waits for both cover decodes before warming only topic metadata', async () => {
+for (const device of ['Desktop Chrome', 'Pixel 7']) {
+  for (const fromHome of [false, true]) {
+    test(`${device} requests both catalog covers before warming expedition item covers (${fromHome ? 'Swup' : 'direct'})`, async () => {
+      const page = await browser.newPage({...devices[device], reducedMotion:'reduce'});
+      const requests = [];
+      page.on('request', request => {
+        if (request.resourceType() === 'image') requests.push(new URL(request.url()).pathname);
+      });
+      try {
+        const snapshot = await (await page.request.get(base + '/workshop/catalog.json')).json();
+        const itemCovers = snapshot.entries.filter(entry => entry.topic === 'expedition-33' && entry.status === 'published')
+          .slice(0, 2).map(entry => new URL(entry.images[0].url, base).pathname);
+        assert.equal(itemCovers.length, 2);
+        const topicCover = '/prints/expedition-33/key-art-cover.webp';
+        if (fromHome) {
+          // Keep the homepage's idle queue out of the cold Swup entry.
+          await page.addInitScript(() => Object.defineProperty(navigator.connection, 'effectiveType',
+            {get: () => location.pathname === '/' ? '3g' : '4g'}));
+          await page.goto(base + '/');
+          await page.waitForFunction(() => !!window.swup);
+          assert.deepEqual(requests.filter(url => [topicCover, ...itemCovers].includes(url)), []);
+          await page.evaluate(() => window.swup.navigate('/prints/'));
+        } else {
+          await page.goto(base + '/prints/');
+        }
+        const item = page.locator('[data-catalog-entries] [data-workshop-item] img').first();
+        const itemCover = await item.evaluate(async image => {
+          await image.decode();
+          return new URL(image.currentSrc).pathname;
+        });
+        await page.waitForFunction(covers => {
+          const loaded = new Set(performance.getEntriesByType('resource').map(entry => new URL(entry.name).pathname));
+          return covers.every(cover => loaded.has(cover));
+        }, itemCovers);
+        const firstCovers = [topicCover, itemCover].sort();
+        const allCovers = [...firstCovers, ...itemCovers];
+        const order = requests.filter(url => allCovers.includes(url));
+        assert.deepEqual(order.slice(0, 2).sort(), firstCovers);
+        assert.deepEqual(order.slice(2).sort(), [...itemCovers].sort());
+
+        await page.locator('[data-catalog-topic]').click();
+        await page.waitForURL(topic);
+        const topicItems = page.locator('[data-topic-item] img');
+        await topicItems.first().waitFor();
+        assert.deepEqual(await topicItems.evaluateAll(async images => Promise.all(images.slice(0, 2).map(async image => {
+          await image.decode();
+          return new URL(image.currentSrc).pathname;
+        }))), itemCovers);
+        assert.deepEqual(requests.filter(url => allCovers.includes(url)), order);
+      } finally { await page.close(); }
+    });
+  }
+}
+
+test('the catalog waits for both cover decodes before warming expedition item covers and topic metadata', async () => {
   const page = await browser.newPage(devices['Pixel 7']);
   try {
+    const snapshot = await (await page.request.get(base + '/workshop/catalog.json')).json();
+    const itemCovers = snapshot.entries.filter(entry => entry.topic === 'expedition-33' && entry.status === 'published')
+      .slice(0, 2).map(entry => new URL(entry.images[0].url, base).pathname);
+    const itemRequests = [];
+    page.on('request', request => {
+      const url = new URL(request.url()).pathname;
+      if (itemCovers.includes(url)) itemRequests.push(url);
+    });
     await page.addInitScript(() => {
       Object.defineProperty(navigator.connection, 'effectiveType', {get:()=> '4g'});
       const gates = {};
@@ -615,11 +677,18 @@ test('the catalog waits for both cover decodes before warming only topic metadat
     await page.goto(base+'/prints/',{waitUntil:'domcontentloaded'});
     await page.waitForFunction(()=>window.coverGates.product.requested && window.coverGates.topic.requested);
     assert.equal(await page.evaluate(()=>window.warmedVideos.length), 0);
+    assert.deepEqual(itemRequests, []);
     await page.evaluate(()=>window.coverGates.product.release());
     await page.waitForFunction(()=>window.coverGates.product.decoded);
     assert.equal(await page.evaluate(()=>window.warmedVideos.length), 0);
+    assert.deepEqual(itemRequests, []);
     await page.evaluate(()=>window.coverGates.topic.release());
     await page.waitForFunction(()=>window.warmedVideos.length);
+    await page.waitForFunction(covers => {
+      const loaded = new Set(performance.getEntriesByType('resource').map(entry => new URL(entry.name).pathname));
+      return covers.every(cover => loaded.has(cover));
+    }, itemCovers);
+    assert.deepEqual(itemRequests.sort(), itemCovers.sort());
     assert.deepEqual(await page.evaluate(()=>window.warmedVideos.map(video=>video.preload)), ['metadata']);
     await page.locator('[data-catalog-topic]').focus();
     await page.waitForFunction(()=>window.warmedVideos[0].preload === 'auto');

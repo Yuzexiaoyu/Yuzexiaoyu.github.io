@@ -1,11 +1,16 @@
 {{- $workshop := resources.Get "ts/print-workshop.ts" | js.Build (dict "minify" hugo.IsProduction) | fingerprint -}}
 {{- $topic := resources.Get "ts/workshop-topic.ts" | js.Build (dict "minify" hugo.IsProduction) -}}
+{{- $dataSource := .Site.Params.workshop.dataSource | default "static" -}}
+{{ if eq .Layout "print-catalog" }}
+  {{ with .Site.GetPage "/page/expedition-33" }}
+    <link rel="preload" as="image" href="{{ .Params.cover | absURL }}" fetchpriority="high">
+  {{ end }}
+{{ end }}
 <script>{{ $topic.Content | safeJS }}</script>
 <script id="workshop-loader">
 (function(){
   var source = {{ $workshop.RelPermalink | jsonify | safeJS }};
-  var dataSource = {{ .Site.Params.workshop.dataSource | default "static" | jsonify | safeJS }};
-  var hiddenCatalogEntries = {{ .Site.Params.workshop.hiddenCatalogEntries | default slice | jsonify | safeJS }};
+  var dataSource = {{ $dataSource | jsonify | safeJS }};
   function load(){
     if (window.WorkshopApp) return Promise.resolve();
     if (!window.__workshopLoad) {
@@ -73,7 +78,7 @@
     if (signal.aborted || !window.__pagePreload?.allowed()) return Promise.resolve();
     return prepare('/prints/').then(function(){
       if (!signal.aborted && window.__pagePreload.allowed()) {
-        return window.WorkshopApp.preload(dataSource,signal,hiddenCatalogEntries);
+        return window.WorkshopApp.preload(dataSource);
       }
     });
   };

@@ -74,12 +74,11 @@ test('the workshop bundle consumes the catalog request started during navigation
   assert.deepEqual(h.requests,[]);
 });
 
-test('concurrent preloads share one snapshot request and warm the lead cover of each tab', async () => {
+test('concurrent homepage preloads share one snapshot request without fetching card images', async () => {
   const h = harness();
   await Promise.all([h.app.preload('static'),h.app.preload('static')]);
   assert.deepEqual(h.requests, ['/workshop/catalog.json']);
-  const leadCovers = ['work', 'product'].map(kind=>fixture.entries.find(entry=>entry.kind===kind)?.images[0]?.url);
-  assert.deepEqual(h.images.sort(), [...new Set(leadCovers.filter(Boolean))].sort());
+  assert.deepEqual(h.images, []);
 });
 
 test('entering either catalog tab reuses the preloaded data', async () => {

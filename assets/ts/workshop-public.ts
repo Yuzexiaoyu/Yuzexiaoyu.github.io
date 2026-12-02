@@ -1,11 +1,9 @@
 import {api, readApiJSON, workPriceAt, workWeightAt, Entry, Settings} from './workshop-shared';
-import {canPreload} from './preload-policy';
 
 type Catalog = {version: number; entries: Entry[]; settings: Settings};
 type Entries = {entries: Entry[]};
 let snapshot: Promise<Catalog> | null = null;
 let localPreload: Promise<Entries> | null = null;
-const covers = new Map<string, HTMLImageElement>();
 const bootstrap = window as Window & {__workshopCatalogRequest?: Promise<Response>};
 
 function takeEarlyCatalogRequest(): Promise<Response> | undefined {
@@ -42,29 +40,16 @@ export function catalogEntries(entries: Entry[], hidden: string[]): Entry[] {
   return entries.filter(entry => !entry.topic_only && !hidden.includes(entry.id ?? ''));
 }
 
-export async function preloadPublicCatalog(source: string, signal?: AbortSignal, hidden: string[] = []): Promise<void> {
-  let catalog: Entries;
+export async function preloadPublicCatalog(source: string): Promise<void> {
   if (source === 'local') {
     if (!localPreload) {
       const pending = loadLocalCatalog();
       localPreload = pending;
       void pending.catch(() => { if (localPreload === pending) localPreload = null; });
     }
-    catalog = await localPreload;
+    await localPreload;
   } else {
-    catalog = await loadSnapshot();
-  }
-  if (signal?.aborted || !canPreload()) return;
-  // Warm the first two cards. The grid loads the rest on demand.
-  for (const entry of catalogEntries(catalog.entries, hidden).slice(0, 2)) {
-    const url = entry.images[0]?.url;
-    if (!url || covers.has(url)) continue;
-    const image = new Image();
-    image.decoding = 'async';
-    image.fetchPriority = 'low';
-    image.onerror = () => covers.delete(url);
-    image.src = url;
-    covers.set(url, image);
+    await loadSnapshot();
   }
 }
 

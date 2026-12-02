@@ -4,6 +4,10 @@
 {{ define "main" }}
 {{ $dataSource := .Site.Params.workshop.dataSource | default "static" }}
 {{ $hiddenEntries := .Site.Params.workshop.hiddenCatalogEntries | default slice }}
+{{ $snapshot := dict }}
+{{ if and (eq $dataSource "static") (fileExists "static/workshop/catalog.json") }}
+  {{ $snapshot = readFile "static/workshop/catalog.json" | transform.Unmarshal }}
+{{ end }}
 <div class="wk-shell" data-workshop="catalog" data-workshop-source="{{ $dataSource }}" data-catalog-hidden="{{ delimit $hiddenEntries " " }}">
   <section class="wk-collection" id="wk-collection" aria-label="工坊内容">
     <a class="wk-catalog-home" href="{{ "/" | relURL }}"><span aria-hidden="true">←</span> 返回主页</a>
@@ -23,14 +27,13 @@
     </aside>
     <div class="wk-grid" data-catalog-grid aria-live="polite">
       <div data-catalog-entries>
-        {{ if and (eq $dataSource "static") (fileExists "static/workshop/catalog.json") }}
-          {{ $snapshot := readFile "static/workshop/catalog.json" | transform.Unmarshal }}
-          {{ $published := where (where $snapshot.entries "status" "published") "topic_only" "ne" true }}
+        {{ with $snapshot.entries }}
+          {{ $published := where (where . "status" "published") "topic_only" "ne" true }}
           {{ range $index, $_ := first 2 (where $published "id" "not in" $hiddenEntries) }}
               <a class="wk-card" data-catalog-lead data-catalog-id="{{ .id }}" href="{{ "prints/detail/" | relURL }}?id={{ .id | urlquery }}" style="--card-index:{{ $index }}">
                 <div class="wk-card-image">
                   {{ range first 1 .images }}
-                    <img src="{{ (strings.TrimPrefix "/" .url) | absURL }}" alt="" loading="{{ if eq $index 0 }}eager{{ else }}lazy{{ end }}" fetchpriority="{{ if eq $index 0 }}high{{ else }}auto{{ end }}" decoding="async">
+                    <img src="{{ (strings.TrimPrefix "/" .url) | absURL }}" alt="" loading="{{ if eq $index 0 }}eager{{ else }}lazy{{ end }}" fetchpriority="{{ if eq $index 0 }}high{{ else }}low{{ end }}" decoding="async">
                   {{ end }}
                   {{ if .is_demo }}<span class="wk-badge">演示内容</span>{{ end }}
                 </div>
@@ -42,7 +45,7 @@
       </div>
       {{ with .Site.GetPage "/page/expedition-33" }}
         <a class="wk-card wk-topic-card" data-catalog-topic href="{{ .RelPermalink }}">
-          <div class="wk-card-image"><img src="{{ "prints/expedition-33/key-art-cover.webp" | relURL }}" width="500" height="400" alt="" decoding="async"></div>
+          <div class="wk-card-image"><img src="{{ .Params.cover | absURL }}" width="500" height="400" alt="" loading="eager" fetchpriority="high" decoding="async"></div>
           <div class="wk-card-info"><h2>{{ .Title }}</h2></div>
           {{ partial "workshop/expedition-music.html" . }}
         </a>
@@ -50,6 +53,15 @@
     </div>
     {{ with .Site.GetPage "/page/expedition-33" }}
       {{ partial "workshop/expedition-video-sources.html" . }}
+      {{ with $snapshot.entries }}
+        <template data-topic-item-covers>
+          {{ range first 2 (where (where . "status" "published") "topic" "expedition-33") }}
+            {{ range first 1 .images }}
+              <img src="{{ (strings.TrimPrefix "/" .url) | absURL }}" alt="">
+            {{ end }}
+          {{ end }}
+        </template>
+      {{ end }}
     {{ end }}
   </section>
   {{ partial "workshop/cart.html" . }}
