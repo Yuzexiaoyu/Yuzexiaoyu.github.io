@@ -710,34 +710,48 @@ test('topic cards are visible on direct entry without JavaScript', async () => {
   } finally { await page.close(); }
 });
 
-async function sampleCardEntrance(page) {
-  const sample = await page.waitForFunction(() => {
+async function sampleCardEntrance(page, start = 0) {
+  const sample = await page.waitForFunction(start => {
     const cards = [...document.querySelectorAll('.wk-grid > .wk-card, [data-catalog-entries] > .wk-card')];
     if (cards.length !== 2) return;
-    const styles = cards.map(card => getComputedStyle(card));
+    const animated = cards.slice(start);
+    const styles = animated.map(card => getComputedStyle(card));
     if (!styles.every(style => Number(style.opacity) > 0 && Number(style.opacity) < 1)) return;
-    const effects = cards.map(card => card.getAnimations().find(animation => animation.id === 'workshop-reveal')?.effect);
+    const effects = animated.map(card => card.getAnimations().find(animation => animation.id === 'workshop-reveal')?.effect);
     if (effects.some(effect => !effect)) return;
     return effects.map((effect, i) => {
       const {delay, duration, easing} = effect.getTiming();
       return {delay, duration, easing, frames:effect.getKeyframes(), cssAnimation:styles[i].animationName};
     });
-  }, null, {timeout:5000});
+  }, start, {timeout:5000});
   return sample.jsonValue();
 }
 
 for (const [name, device] of [['desktop', devices['Desktop Chrome']], ['mobile', devices['Pixel 7']]]) {
-  test(name + ' topic cards use the same entrance as the workshop catalog', async () => {
+  test(name + ' topic slows the first card fade without delaying its start or changing the second', async () => {
     const page = await browser.newPage(device);
     try {
+      await page.addInitScript(() => {
+        const animate = Element.prototype.animate;
+        window.cardAnimations = new WeakMap();
+        Element.prototype.animate = function (...args) {
+          const animation = animate.apply(this, args);
+          window.cardAnimations.set(this, animation);
+          return animation;
+        };
+      });
       await page.goto(base + '/prints/', {waitUntil:'domcontentloaded'});
       const catalog = await sampleCardEntrance(page);
       await page.locator('[data-catalog-topic]').click();
       await page.waitForURL(topic);
-      const onTopic = await sampleCardEntrance(page);
-      assert.deepEqual(onTopic, catalog);
-      assert.ok(onTopic.every(effect => effect.duration === 320 && effect.cssAnimation === 'none'));
-      assert.equal(onTopic[1].delay - onTopic[0].delay, 45);
+      const [second] = await sampleCardEntrance(page, 1);
+      assert.deepEqual(second, catalog[1]);
+      const first = page.locator('[data-topic-grid] [data-topic-item]').first();
+      assert.deepEqual(await first.evaluate(card => {
+        const animation = window.cardAnimations.get(card);
+        const {delay, duration} = animation.effect.getTiming();
+        return {id:animation.id, delay, duration};
+      }), {id:'workshop-reveal', delay:0, duration:480});
     } finally { await page.close(); }
   });
 }
@@ -794,6 +808,8 @@ test('the workshop topic is usable while its catalog and bundle requests are sti
     assert.equal(await cards.first().locator('img').getAttribute('data-workshop-cover-pending'), 'true');
     releaseLeftCover();
     await page.waitForFunction(() => window.topicSeeds[0][1].naturalWidth > 0 && !window.topicSeeds[0][1].hasAttribute('data-workshop-cover-pending'));
+    assert.ok(await cards.first().locator('img').evaluate(image =>
+      getComputedStyle(image).opacity === '1' && image.getAnimations().length === 0));
     release();
     await page.waitForFunction(()=>window.topicSeeds.every(([card])=>card.hasAttribute('aria-controls')));
     assert.ok(await cards.evaluateAll(nodes=>nodes.every((card,i)=>card === window.topicSeeds[i][0] &&

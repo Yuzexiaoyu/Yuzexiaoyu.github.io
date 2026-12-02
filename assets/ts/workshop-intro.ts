@@ -1,7 +1,7 @@
 /** Reveal workshop modules as they arrive; never gate content behind the canvas. */
 (() => {
   const w = window as any;
-  const VERSION = 'module-reveal-13';
+  const VERSION = 'module-reveal-16';
   if (w.WorkshopIntro?.version === VERSION) return;
   w.WorkshopIntro?.cancel?.();
   const html = document.documentElement;
@@ -126,8 +126,9 @@
       if (!mobile) group('.wk-catalog-home', toolbarAt, toolbarDuration, 8);
       element.querySelectorAll<HTMLElement>('.wk-grid > .wk-card, [data-catalog-entries] > .wk-card').forEach((card, index) => {
         if (seen.has(card)) return;
-        const cardAt = cardsAt + Math.min(index, 2) * stagger;
-        show(card, cardAt, 320, 10);
+        const leadTopicCard = topic && index === 0;
+        const cardAt = leadTopicCard ? elapsed : cardsAt + Math.min(index, 2) * stagger;
+        show(card, cardAt, leadTopicCard ? 480 : 320, 10);
         const cover = card.querySelector<HTMLImageElement>('.wk-card-image > img');
         if (!cover) return;
         const coverFailed = () => {
@@ -142,7 +143,7 @@
         cover.dataset.workshopCoverPending = 'true';
         cover.addEventListener('load', () => {
           const loadedAt = elapsedTime();
-          if (element === root && cover.isConnected && loadedAt >= cardAt) {
+          if (!leadTopicCard && element === root && cover.isConnected && loadedAt >= cardAt) {
             show(cover, loadedAt, 260, 0);
           }
           delete cover.dataset.workshopCoverPending;

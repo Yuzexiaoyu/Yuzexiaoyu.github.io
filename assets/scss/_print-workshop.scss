@@ -327,11 +327,12 @@ body.template-workshop {
 .wk-catalog-home, .wk-catalog-notice { display: none; }
 
 html:not([data-ui="mobile"]) body.template-workshop {
-  .wk-shell[data-workshop="catalog"] { width: Min(1400px, calc(100% - 64px)); }
+  .wk-shell[data-workshop="catalog"] { width: Min(1810px, calc(100% - 64px)); }
 
   .wk-collection {
     display: grid;
-    grid-template-columns: minmax(230px, 1fr) minmax(0, 800px) minmax(230px, 1fr);
+    // Equal side columns keep the middle card aligned to the page center.
+    grid-template-columns: minmax(230px, 1fr) minmax(0, 1210px) minmax(230px, 1fr);
     grid-template-rows: auto 1fr;
     grid-template-areas:
       "home cards ."
@@ -374,20 +375,12 @@ html:not([data-ui="mobile"]) body.template-workshop {
   .wk-catalog-notice [data-catalog-contact] strong { white-space: nowrap; }
   .wk-collection > .wk-grid {
     grid-area: cards;
-    display: flex;
-    flex-wrap: wrap;
-    justify-content: center;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
     align-content: start;
     gap: 20px;
-    --wk-catalog-card-width: calc((100% - 20px) / 2);
-
-    .wk-card,
-    &:has(> .wk-topic-card:not([hidden])) .wk-catalog-loading {
-      flex: 0 0 var(--wk-catalog-card-width);
-    }
   }
 
-  @media (max-width: 960px) {
+  @media (max-width: 1200px) {
     .wk-collection {
       grid-template-columns: minmax(0, 1fr);
       grid-template-rows: auto;
@@ -395,7 +388,7 @@ html:not([data-ui="mobile"]) body.template-workshop {
     }
   }
   @media (max-width: 760px) {
-    .wk-collection > .wk-grid { --wk-catalog-card-width: 100%; }
+    .wk-collection > .wk-grid { grid-template-columns: minmax(0, 1fr); }
   }
 }
 
