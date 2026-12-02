@@ -133,61 +133,6 @@ function destroy(nextUrl?: string) {
   else if (nextPath !== '/prints/') discardWarmVideo();
 }
 
-function prepareTopicCards(root: HTMLElement, signal: AbortSignal) {
-  if (root.dataset.topic !== 'expedition-33') return;
-  const grid = root.querySelector<HTMLElement>('[data-topic-grid]');
-  if (!grid) return;
-
-  const entrances = typeof IntersectionObserver === 'undefined' ? null : new IntersectionObserver(entries => {
-    if (signal.aborted || document.hidden) return;
-    for (const entry of entries) {
-      if (!entry.isIntersecting) entry.target.setAttribute('data-topic-entrance-pending', '');
-      else if (entry.intersectionRatio >= 0.2 || entry.intersectionRect.height >= (entry.rootBounds?.height ?? Infinity)) {
-        entry.target.removeAttribute('data-topic-entrance-pending');
-      }
-    }
-  }, {threshold: [0, 0.2]});
-  function observeEntrance(card: HTMLElement) {
-    if (!entrances) return;
-    card.setAttribute('data-topic-entrance-pending', '');
-    if (!document.hidden) entrances.observe(card);
-  }
-  const resetEntrances = () => {
-    entrances?.disconnect();
-    grid.querySelectorAll<HTMLElement>('[data-topic-item]').forEach(observeEntrance);
-  };
-  const seen = new WeakSet<HTMLElement>();
-  const prepareCards = () => {
-    for (const card of grid.querySelectorAll<HTMLElement>('[data-topic-item]')) {
-      if (seen.has(card)) continue;
-      seen.add(card);
-      observeEntrance(card);
-      const cover = card.querySelector<HTMLImageElement>('.wk-card-image > img');
-      if (!cover) continue;
-      if (cover.complete && cover.naturalWidth) {
-        if (cover.dataset.topicCover === 'pending') delete cover.dataset.topicCover;
-        continue;
-      }
-      cover.dataset.topicCover = 'pending';
-      const setState = (state: 'ready' | 'unavailable') => {
-        if (!signal.aborted) cover.dataset.topicCover = state;
-      };
-      void cover.decode().then(() => setState('ready'), () => setState('unavailable'));
-    }
-  };
-
-  const observer = new MutationObserver(prepareCards);
-  observer.observe(grid, {childList: true});
-  document.addEventListener('visibilitychange', resetEntrances, {signal});
-  window.addEventListener('pageshow', event => { if (event.persisted) resetEntrances(); }, {signal});
-  signal.addEventListener('abort', () => {
-    observer.disconnect();
-    entrances?.disconnect();
-    grid.querySelectorAll('[data-topic-entrance-pending]').forEach(card => card.removeAttribute('data-topic-entrance-pending'));
-  }, {once:true});
-  prepareCards();
-}
-
 function mount(root: HTMLElement) {
   if (mounted === root) return;
   const preloaded = warmed?.video;
@@ -196,7 +141,6 @@ function mount(root: HTMLElement) {
   mounted = root;
   controller = new AbortController();
   const {signal} = controller;
-  prepareTopicCards(root, signal);
   const imprint = root.querySelector<HTMLTemplateElement>('template[data-expedition-imprint]');
   if (imprint) {
     // Load the decoration independently of the catalog and only on its own topic.

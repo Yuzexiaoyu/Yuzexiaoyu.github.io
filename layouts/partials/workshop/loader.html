@@ -60,14 +60,10 @@
     document.body.classList.toggle('template-workshop', !!root);
     if (!root) return;
     var kind = root.dataset.workshop;
-    if (kind === 'topic') {
-      window.WorkshopTopic.mount(root);
-      runApp(root, '/prints/');
-      return;
-    }
+    if (kind === 'topic') window.WorkshopTopic.mount(root);
     if (kind === 'catalog') window.WorkshopTopic.prepareCatalog(root);
     if (window.WorkshopIntro) window.WorkshopIntro.enter(root);
-    runApp(root, kind === 'catalog' ? '/prints/' : null);
+    runApp(root, kind === 'catalog' || kind === 'topic' ? '/prints/' : null);
   };
   window.__destroyWorkshop = function(nextUrl){
     window.WorkshopTopic.destroy(nextUrl);

@@ -1,7 +1,7 @@
 /** Reveal workshop modules as they arrive; never gate content behind the canvas. */
 (() => {
   const w = window as any;
-  const VERSION = 'module-reveal-12';
+  const VERSION = 'module-reveal-13';
   if (w.WorkshopIntro?.version === VERSION) return;
   w.WorkshopIntro?.cancel?.();
   const html = document.documentElement;
@@ -101,21 +101,22 @@
   function refresh(element: HTMLElement) {
     if (element !== root || !element.isConnected) return;
     const elapsed = elapsedTime();
-    const catalog = element.dataset.workshop === 'catalog';
+    const topic = element.dataset.workshop === 'topic';
+    const cardList = topic || element.dataset.workshop === 'catalog';
     const mobile = w.__isMobileUI?.();
     const revealHeader = !compact && (
-      !catalog || (!mobile && !!element.querySelector(':scope > .wk-nav > .wk-brand'))
+      !cardList || (!mobile && !!element.querySelector(':scope > .wk-nav > .wk-brand'))
     );
-    const headerDuration = catalog ? 220 : 560;
+    const headerDuration = cardList ? 220 : 560;
     const group = (selector: string, delay: number, duration: number, distance: number, x = 0) =>
       element.querySelectorAll<HTMLElement>(selector).forEach(node => show(node, delay, duration, distance, 0, x));
 
     if (revealHeader) {
       group(':scope > .wk-nav > .wk-brand', 0, headerDuration, 0, -24);
-      group(':scope > .wk-nav > .wk-nav-back', catalog ? 0 : 160, headerDuration, 0, 24);
+      group(':scope > .wk-nav > .wk-nav-back', cardList ? 0 : 160, headerDuration, 0, 24);
     }
 
-    if (catalog) {
+    if (cardList) {
       const stageGap = 16;
       const toolbarAt = revealHeader ? headerDuration + stageGap : 0;
       const toolbarDuration = 180;
@@ -128,7 +129,16 @@
         const cardAt = cardsAt + Math.min(index, 2) * stagger;
         show(card, cardAt, 320, 10);
         const cover = card.querySelector<HTMLImageElement>('.wk-card-image > img');
-        if (!cover || cover.complete || typeof cover.animate !== 'function') return;
+        if (!cover) return;
+        const coverFailed = () => {
+          delete cover.dataset.workshopCoverPending;
+          if (topic) cover.dataset.topicCover = 'unavailable';
+        };
+        if (cover.complete) {
+          if (!cover.naturalWidth) coverFailed();
+          return;
+        }
+        if (typeof cover.animate !== 'function') return;
         cover.dataset.workshopCoverPending = 'true';
         cover.addEventListener('load', () => {
           const loadedAt = elapsedTime();
@@ -137,7 +147,7 @@
           }
           delete cover.dataset.workshopCoverPending;
         }, {once: true});
-        cover.addEventListener('error', () => { delete cover.dataset.workshopCoverPending; }, {once: true});
+        cover.addEventListener('error', coverFailed, {once: true});
       });
       return;
     }

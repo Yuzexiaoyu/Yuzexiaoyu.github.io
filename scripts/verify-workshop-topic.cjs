@@ -630,97 +630,48 @@ test('the catalog waits for both cover decodes before warming only topic metadat
   } finally { await page.close(); }
 });
 
-test('topic cards enter one at a time on a direct visit with JavaScript disabled', async () => {
-  const page = await browser.newPage({javaScriptEnabled:false, reducedMotion:'no-preference'});
+test('topic cards are visible on direct entry without JavaScript', async () => {
+  const page = await browser.newPage({javaScriptEnabled:false});
   try {
     await page.goto(topic, {waitUntil:'domcontentloaded'});
-    const styles = await page.locator('[data-topic-item]').evaluateAll(cards => cards.map(card => {
-      const style = getComputedStyle(card);
-      return {name:style.animationName, delay:parseFloat(style.animationDelay), duration:parseFloat(style.animationDuration)};
-    }));
-    assert.ok(styles.length >= 2);
-    assert.ok(styles.every(style => style.name === 'wk-topic-card-enter' && style.duration > 0));
-    for (let i = 1; i < styles.length; i++) {
-      assert.ok(styles[i].delay >= styles[i-1].delay + styles[i-1].duration);
-    }
+    const cards = page.locator('[data-topic-item]');
+    assert.ok(await cards.count() >= 2);
+    assert.ok(await cards.evaluateAll(nodes => nodes.every(card =>
+      getComputedStyle(card).opacity === '1' && getComputedStyle(card).animationName === 'none')));
   } finally { await page.close(); }
 });
 
-async function waitForTopicCardFade(page) {
-  await page.waitForFunction(() => {
-    const [first, second] = document.querySelectorAll('[data-topic-item]');
-    if (!first || !second) return false;
-    const left = Number(getComputedStyle(first).opacity);
-    const right = Number(getComputedStyle(second).opacity);
-    const box = first.getBoundingClientRect();
-    return left > 0 && left < 1 && right === 0 &&
-      first.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2));
-  }, null, {timeout: 5000});
-  const frames = await page.evaluate(() => new Promise(resolve => {
-    const [first, second] = document.querySelectorAll('[data-topic-item]');
-    function sample() {
-      const left = Number(getComputedStyle(first).opacity);
-      const right = Number(getComputedStyle(second).opacity);
-      if (right > 0 || performance.now() > deadline) resolve({left,right});
-      else requestAnimationFrame(sample);
-    }
-    const deadline = performance.now() + 3000;
-    sample();
-  }));
-  assert.equal(frames.left, 1, 'first card must be opaque before the second starts');
-  assert.ok(frames.right > 0 && frames.right < 1, 'second card must have its own visible fade');
-  await page.waitForFunction(() => [...document.querySelectorAll('[data-topic-item]')].every(card => getComputedStyle(card).opacity === '1'));
+async function sampleCardEntrance(page) {
+  const sample = await page.waitForFunction(() => {
+    const cards = [...document.querySelectorAll('.wk-grid > .wk-card, [data-catalog-entries] > .wk-card')];
+    if (cards.length !== 2) return;
+    const styles = cards.map(card => getComputedStyle(card));
+    if (!styles.every(style => Number(style.opacity) > 0 && Number(style.opacity) < 1)) return;
+    const effects = cards.map(card => card.getAnimations().find(animation => animation.id === 'workshop-reveal')?.effect);
+    if (effects.some(effect => !effect)) return;
+    return effects.map((effect, i) => {
+      const {delay, duration, easing} = effect.getTiming();
+      return {delay, duration, easing, frames:effect.getKeyframes(), cssAnimation:styles[i].animationName};
+    });
+  }, null, {timeout:5000});
+  return sample.jsonValue();
 }
 
-test('desktop topic cards fade on entry and each time a detail closes', async () => {
-  const page = await browser.newPage({reducedMotion:'no-preference'});
-  try {
-    await page.goto(topic, {waitUntil:'domcontentloaded'});
-    await waitForTopicCardFade(page);
-    const cards = page.locator('[data-topic-item]');
-    for (const card of [cards.first(), cards.nth(1)]) {
-      await card.click();
-      await page.locator('[data-close-topic-detail]').click();
-      await waitForTopicCardFade(page);
-    }
-    await page.locator('[data-topic-back-workshop]').click();
-    await page.locator('[data-catalog-topic]').click();
-    await waitForTopicCardFade(page);
-  } finally { await page.close(); }
-});
-
-test('reduced motion reveals topic cards with opacity only', async () => {
-  const page = await browser.newPage({reducedMotion:'reduce'});
-  try {
-    await page.goto(topic, {waitUntil:'domcontentloaded'});
-    await page.waitForFunction(() => {
-      const card = document.querySelector('[data-topic-item]');
-      if (!card) return false;
-      const {opacity, transform} = getComputedStyle(card);
-      return Number(opacity) > 0 && Number(opacity) < 1 && transform === 'none';
-    }, null, {timeout:3000});
-    await waitForTopicCardFade(page);
-  } finally { await page.close(); }
-});
-
-test('topic cards below the viewport fade in on each scroll into view', async () => {
-  const page = await browser.newPage({...devices['iPhone 13'], reducedMotion:'no-preference'});
-  try {
-    await page.goto(base + '/prints/', {waitUntil:'domcontentloaded'});
-    await page.waitForFunction(() => window.swupReady);
-    await page.addStyleTag({content:'.wk-topic-scene > .wk-topic-items { margin-top: 110vh !important; }'});
-    await page.locator('[data-catalog-topic]').tap();
-    const cards = page.locator('[data-topic-item]');
-    await cards.first().waitFor();
-    for (let visit = 0; visit < 2; visit++) {
-      await page.evaluate(() => window.scrollTo({top:0, behavior:'instant'}));
-      await page.waitForFunction(() => [...document.querySelectorAll('[data-topic-item]')].every(card =>
-        card.getBoundingClientRect().top >= innerHeight && getComputedStyle(card).opacity === '0'));
-      await cards.first().evaluate(card => card.scrollIntoView({block:'center', behavior:'instant'}));
-      await waitForTopicCardFade(page);
-    }
-  } finally { await page.close(); }
-});
+for (const [name, device] of [['desktop', devices['Desktop Chrome']], ['mobile', devices['Pixel 7']]]) {
+  test(name + ' topic cards use the same entrance as the workshop catalog', async () => {
+    const page = await browser.newPage(device);
+    try {
+      await page.goto(base + '/prints/', {waitUntil:'domcontentloaded'});
+      const catalog = await sampleCardEntrance(page);
+      await page.locator('[data-catalog-topic]').click();
+      await page.waitForURL(topic);
+      const onTopic = await sampleCardEntrance(page);
+      assert.deepEqual(onTopic, catalog);
+      assert.ok(onTopic.every(effect => effect.duration === 320 && effect.cssAnimation === 'none'));
+      assert.equal(onTopic[1].delay - onTopic[0].delay, 45);
+    } finally { await page.close(); }
+  });
+}
 
 test('the workshop topic is usable while its catalog and bundle requests are still pending', async () => {
   const page = await browser.newPage({...devices['iPhone 13'], reducedMotion:'no-preference'});
@@ -737,15 +688,6 @@ test('the workshop topic is usable while its catalog and bundle requests are sti
     await page.route(url => covers.includes(url.pathname), async route => {
       await (new URL(route.request().url()).pathname === covers[0] ? leftCover : rightCover);
       await route.continue().catch(() => {});
-    });
-    await page.addInitScript(() => {
-      window.topicCardEntrances = [];
-      document.addEventListener('animationstart', event => {
-        if (event.animationName === 'wk-topic-card-enter' && event.target.matches('[data-topic-item]')) {
-          const cover = event.target.querySelector('img');
-          window.topicCardEntrances.push([event.target.dataset.topicItem, cover.complete && cover.naturalWidth > 0]);
-        }
-      });
     });
     await page.route(/\/ts\/print-workshop\.|\/workshop\/catalog\.json/, async route => {
       await held;
@@ -772,8 +714,6 @@ test('the workshop topic is usable while its catalog and bundle requests are sti
     });
     assert.deepEqual(before.map(item=>item.price), ['¥15', '¥15']);
     assert.ok(before.every(item=>new URL(item.url).searchParams.get('from') === 'expedition-33'));
-    await page.waitForFunction(() => window.topicCardEntrances.length >= window.topicSeeds.length, null, {timeout: 3000});
-    assert.deepEqual(await page.evaluate(() => window.topicCardEntrances), before.map(item=>[new URL(item.url).searchParams.get('id'), false]));
     await page.waitForFunction(() => window.topicSeeds.every(([card]) => getComputedStyle(card).opacity === '1'));
     const placeholders = await cards.evaluateAll(nodes => nodes.map(card => {
       const image = card.querySelector('img');
@@ -781,10 +721,10 @@ test('the workshop topic is usable while its catalog and bundle requests are sti
     }));
     assert.ok(placeholders.every(([opacity, background]) => opacity === '0' && background.startsWith('radial-gradient(')));
     releaseRightCover();
-    await cards.nth(1).locator('img[data-topic-cover="ready"]').waitFor();
-    assert.equal(await cards.first().locator('img').getAttribute('data-topic-cover'), 'pending');
+    await page.waitForFunction(() => window.topicSeeds[1][1].naturalWidth > 0 && !window.topicSeeds[1][1].hasAttribute('data-workshop-cover-pending'));
+    assert.equal(await cards.first().locator('img').getAttribute('data-workshop-cover-pending'), 'true');
     releaseLeftCover();
-    await cards.first().locator('img[data-topic-cover="ready"]').waitFor();
+    await page.waitForFunction(() => window.topicSeeds[0][1].naturalWidth > 0 && !window.topicSeeds[0][1].hasAttribute('data-workshop-cover-pending'));
     release();
     await page.waitForFunction(()=>window.topicSeeds.every(([card])=>card.hasAttribute('aria-controls')));
     assert.ok(await cards.evaluateAll(nodes=>nodes.every((card,i)=>card === window.topicSeeds[i][0] &&
@@ -793,7 +733,7 @@ test('the workshop topic is usable while its catalog and bundle requests are sti
     await page.locator('[data-topic-inline]').waitFor({state:'visible'});
     await page.goBack();
     await cards.first().waitFor({state:'visible'});
-    await waitForTopicCardFade(page);
+    assert.ok(await cards.evaluateAll(nodes => nodes.every(card => getComputedStyle(card).opacity === '1' && !card.getAnimations().length)));
   } finally { releaseLeftCover(); releaseRightCover(); release(); await page.close(); }
 });
 
