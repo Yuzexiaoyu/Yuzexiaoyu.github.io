@@ -65,7 +65,7 @@ export function takePreloadedVideo(url?: string | null): HTMLVideoElement | unde
 export function preloadDetailVideos(stage: HTMLVideoElement | null, videos: Asset[], signal: AbortSignal): Promise<void> {
   if (!stage || !videos.length) return Promise.resolve();
   const player = stage;
-  const loaded = new Set<string>();
+  const prepared = new Set<string>();
   const unavailable = new Set<string>();
   let pending: {url: string; controller: AbortController} | undefined;
   let previousSource: string | null = null;
@@ -77,20 +77,23 @@ export function preloadDetailVideos(stage: HTMLVideoElement | null, videos: Asse
         return;
       }
       const current = player.getAttribute('src');
-      if (current !== previousSource && pending?.url === current) pending.controller.abort();
-      previousSource = current;
-      const nativeIdle = current && player.currentSrc === player.src &&
-        player.networkState === HTMLMediaElement.NETWORK_IDLE && player.readyState >= HTMLMediaElement.HAVE_METADATA;
-      const buffered = player.buffered;
-      if (nativeIdle && Number.isFinite(player.duration) && buffered.length === 1 &&
-          buffered.start(0) <= 0.01 && buffered.end(0) >= player.duration - 0.01) loaded.add(current);
+      if (current !== previousSource) {
+        // Leave streams the user has already selected in the native media cache.
+        if (previousSource) prepared.add(previousSource);
+        previousSource = current;
+      }
+      if (pending?.url === current) pending.controller.abort();
+      if (current && player.currentSrc === player.src && !player.error &&
+          (player.ended || (player.networkState === HTMLMediaElement.NETWORK_IDLE &&
+            player.readyState >= HTMLMediaElement.HAVE_ENOUGH_DATA))) {
+        prepared.add(current);
+      }
       if (pending) return;
 
       const sources = videos.map(asset => productVideoSource(player, asset).url).filter((url): url is string => !!url);
-      if (sources.every(url => loaded.has(url))) { resolve(); return; }
-      // The visible player streams directly. Only fill its HTTP cache separately
-      // if the browser suspended the transfer before buffering the whole video.
-      const url = sources.find(url => !loaded.has(url) && !unavailable.has(url) && (url !== current || nativeIdle));
+      if (sources.every(url => prepared.has(url))) { resolve(); return; }
+      // Only warm unselected videos. A suspended player can resume its own Range request.
+      const url = sources.find(url => url !== current && !prepared.has(url) && !unavailable.has(url));
       if (!url) return;
       const controller = new AbortController();
       pending = {url, controller};
@@ -98,7 +101,7 @@ export function preloadDetailVideos(stage: HTMLVideoElement | null, videos: Asse
         if (!response.ok || !response.body) throw new Error('Video preload failed');
         // Drain to EOF without keeping another copy of the video in JS memory.
         await response.body.pipeTo(new WritableStream());
-        loaded.add(url);
+        prepared.add(url);
       }).catch(() => {
         if (controller.signal.aborted) return;
         unavailable.add(url);

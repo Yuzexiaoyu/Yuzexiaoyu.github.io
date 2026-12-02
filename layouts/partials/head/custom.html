@@ -186,7 +186,7 @@ window.__runMermaid = async function() {
 {{- $novelCoverUrls := slice -}}
 {{- range .Site.Data.novels.shelves -}}
   {{- range .volumes -}}
-    {{- $novelCoverUrls = $novelCoverUrls | append (printf "/novel/covers/%s.jpg" .key) -}}
+    {{- $novelCoverUrls = $novelCoverUrls | append (printf "/novel/covers/%s.webp" .key) -}}
   {{- end -}}
 {{- end -}}
 

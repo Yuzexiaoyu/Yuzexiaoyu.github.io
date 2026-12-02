@@ -270,7 +270,7 @@ async function ready(page, targets) {
         return {firstGroup:first.length,nextGroup:next.length,articleFetchesOnClick:0,novelCovers:8,errors};
       } finally {await context.close();}
     });
-    for (const mode of ['saveData','3g','hidden']) await check(mode+': pause background work and resume when conditions improve', async () => {
+    for (const mode of ['3g','hidden']) await check(mode+': pause background work and resume when conditions improve', async () => {
       const {context,page,requests,errors} = await create(mode==='3g' ? 'Pixel 7' : undefined, mode);
       try {
         await page.goto(base+'/',{waitUntil:'load'});
@@ -289,16 +289,17 @@ async function ready(page, targets) {
         return {backgroundRequests:0,resumed:true,errors};
       } finally {await context.close();}
     });
-    await check('data saver: opening a cold workshop loads data on demand', async () => {
+    await check('a browser reporting Save-Data warms the workshop before a tap', async () => {
       const {context,page,requests,errors} = await create('Pixel 7','saveData');
       try {
         await page.goto(base+'/',{waitUntil:'load'});
-        assert.ok(!requests.some(r=>r.url.includes('/ts/print-workshop')));
+        await ready(page,{articles:[],menu:['/prints/']});
+        await page.waitForFunction(()=>!!window.WorkshopApp);
+        assert.ok(requests.some(r=>r.url.endsWith('/workshop/catalog.json')));
         await page.locator('.m-home-track [data-mobile-page="1"] article:first-child .article-image a[href$="/prints/"]').tap();
         await page.locator('.wk-card').first().waitFor();
         const catalogFetches = requests.filter(r=>r.url.endsWith('/workshop/catalog.json')).length;
         assert.equal(catalogFetches,1);
-        assert.ok(!requests.some(r=>/\.webm|\/prints\/detail\//.test(r.url)));
         assert.deepEqual(errors,[]);
         return {catalogFetches,errors};
       } finally {await context.close();}

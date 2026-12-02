@@ -37,8 +37,7 @@
       </div>
       <div class="shelf-grid">
         {{- range .volumes }}
-        {{- $coverExt := "jpg" }}
-        {{- $coverPath := printf "/novel/covers/%s.jpg" .key }}
+        {{- $coverPath := printf "/novel/covers/%s.webp" .key }}
         <a href="/novel/reader/#vol={{ .key }}" class="book-card" data-vol="{{ .key }}" title="{{ .label }}">
           <div class="book-cover-wrap">
             <img
