@@ -9,30 +9,15 @@ export async function loadWorkshopFrames(link: HTMLElement): Promise<void> {
 
   const cover = link.querySelector<HTMLImageElement>('.home-workshop-cover');
   const frames = link.querySelectorAll<HTMLImageElement>('.home-workshop-frames img[data-frame-src]');
-  const loading = link.querySelector<HTMLElement>('.home-workshop-loading');
-  const progress = loading?.querySelector('progress');
-  const count = loading?.querySelector('.home-workshop-loading-count');
-  if (!cover || !frames.length || !loading || !progress || !count) return;
-
-  const images = [cover, ...frames];
-  let decoded = 0;
-  const updateProgress = () => {
-    progress.value = decoded;
-    count.textContent = `${decoded}/${images.length}`;
-  };
+  if (!cover || !frames.length) return;
 
   link.dataset.swimState = 'loading';
   cover.loading = 'eager';
-  updateProgress();
-  loading.hidden = false;
-  await Promise.allSettled(images.map(async image => {
+  const decoded = await Promise.allSettled([cover, ...frames].map(async image => {
     if (image.dataset.frameSrc) image.src = image.dataset.frameSrc;
-    await image.decode();
-    decoded++;
-    updateProgress();
+    return image.decode();
   }));
 
-  loading.hidden = true;
-  if (decoded === images.length) link.dataset.swimState = 'ready';
+  if (decoded.every(result => result.status === 'fulfilled')) link.dataset.swimState = 'ready';
   else delete link.dataset.swimState;
 }

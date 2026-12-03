@@ -10,11 +10,6 @@
                 <img data-frame-src="{{ .Permalink }}" width="{{ .Width }}" height="{{ .Height }}" alt="" decoding="async">
                 {{- end }}
             </span>
-            {{- $imageCount := add 1 (len .) }}
-            <span class="home-workshop-loading" hidden>
-                <progress value="0" max="{{ $imageCount }}" aria-label="工坊封面加载进度"></progress>
-                <span class="home-workshop-loading-count" aria-hidden="true">0/{{ $imageCount }}</span>
-            </span>
             {{- $entry := resources.Get "ts/home-workshop-entry.ts" | js.Build (dict "minify" true) }}
             <script>{{ $entry.Content | safeJS }}</script>
             {{- end }}
