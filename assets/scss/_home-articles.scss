@@ -98,11 +98,12 @@ section.home-article-list > .home-workshop-card {
     transform: none;
   }
 
-  .article-image::after { content: none; }
+  &::after, .article-image::after { content: none; }
 
-  .article-image img {
-    object-position: right 32%;
-    transition: transform .55s ease;
+  .home-workshop-link { --workshop-art-position: right 32%; }
+  .article-image img, &:hover .article-image img {
+    object-position: var(--workshop-art-position);
+    transform: none;
   }
 
   .home-workshop-link::before {
@@ -160,13 +161,36 @@ section.home-article-list > .home-workshop-card {
     white-space: nowrap;
   }
 
-  @media (hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference) {
-    &:hover .article-image img { transform: scale(1.035); }
+  @container (max-width: 300px) {
+    .home-workshop-link::before {
+      background:
+        radial-gradient(ellipse 140px 84px at 16% 6%, #112976 48%, transparent),
+        radial-gradient(ellipse at bottom right, rgba(12, 23, 78, .64), transparent 40%);
+    }
   }
 
-  @media (hover: none), (pointer: coarse), (prefers-reduced-motion: reduce) {
-    &:hover .article-image img { transform: none; }
+  .home-workshop-frames { display: none; }
+
+  @media (hover: hover) and (pointer: fine) {
+    html:not([data-ui="mobile"]) & .home-workshop-link[data-swim-state="ready"]:hover .home-workshop-frames {
+      display: block;
+      position: absolute;
+      inset: 0;
+      z-index: 0;
+      pointer-events: none;
+      animation: homeWorkshopFrames 475ms steps(5, end) infinite;
+
+      // Slot zero is transparent, revealing the original cover beneath the strip.
+      @for $i from 1 through 4 {
+        img:nth-child(#{$i}) { top: $i * 100%; bottom: auto; }
+      }
+    }
   }
+}
+
+@keyframes homeWorkshopFrames {
+  from { transform: translateY(0); }
+  to { transform: translateY(-500%); }
 }
 
 @keyframes articleReveal {

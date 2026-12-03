@@ -4,6 +4,13 @@
     <div class="article-image">
         <a class="home-workshop-link" href="{{ .Page.RelPermalink }}" aria-label="进入{{ $title }}">
             <img src="{{ .Image.Permalink }}" width="{{ .Image.Width }}" height="{{ .Image.Height }}" alt="" loading="lazy" decoding="async">
+            {{- with and (not .Mobile) (partial "home/workshop-frames.html" .Page) }}
+            <span class="home-workshop-frames" aria-hidden="true">
+                {{- range . }}
+                <img data-frame-src="{{ .Permalink }}" width="{{ .Width }}" height="{{ .Height }}" alt="" decoding="async">
+                {{- end }}
+            </span>
+            {{- end }}
             <h2 class="home-workshop-title">
                 {{- if and $name (ne $name $title) -}}
                     <span class="home-workshop-title-name">{{ $name }}</span><span class="home-workshop-title-emphasis">工坊</span>

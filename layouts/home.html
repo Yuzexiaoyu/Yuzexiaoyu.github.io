@@ -24,7 +24,7 @@
         {{- $subset := first $end $pages | after $start -}}
         <section class="article-list home-article-list" data-page="{{ $pageNum }}"{{ if ne $pageNum 1 }} style="display:none"{{ end }}>
             {{ range $subset }}
-                {{ partial "home/article-card" . }}
+                {{ partial "home/article-card" (dict "Page" . "Mobile" false) }}
             {{ end }}
         </section>
     {{- end }}
@@ -56,7 +56,7 @@
                     {{- $end := mul $pageNum $mobilePageSize -}}
                     <section class="article-list home-article-list" data-mobile-page="{{ $pageNum }}" aria-hidden="{{ if eq $pageNum 1 }}false{{ else }}true{{ end }}"{{ if ne $pageNum 1 }} inert{{ end }}>
                         {{- range first $end $pages | after $start }}
-                            {{ partial "home/article-card" . }}
+                            {{ partial "home/article-card" (dict "Page" . "Mobile" true) }}
                         {{- end }}
                     </section>
                 {{- end }}

@@ -299,13 +299,10 @@ body.home-page .m-home-subtitle {
 }
 
 body.home-page section.home-article-list > .home-workshop-card {
-  .article-image img {
-    object-position: right center;
-  }
-
   &:hover .article-image img { transform: none; }
 
   .home-workshop-link {
+    --workshop-art-position: right center;
     display: grid;
     align-content: end;
     justify-items: end;
@@ -350,8 +347,7 @@ body.home-page section.home-article-list > .home-workshop-card {
   }
 
   @media (orientation: landscape) and (max-height: 500px) {
-    .article-image img { object-position: right 58%; }
-    .home-workshop-link { padding-block-end: 6px; gap: 4px; }
+    .home-workshop-link { --workshop-art-position: right 58%; padding-block-end: 6px; gap: 4px; }
     .home-workshop-title { font-size: clamp(10px, 4.6cqi, 18px); }
   }
 }

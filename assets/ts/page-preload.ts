@@ -16,6 +16,23 @@ let watchingWorkshop = false;
 let workshopRequests = 0;
 let onWorkshopRequest: (() => void) | undefined;
 
+export async function loadWorkshopFrames(link: HTMLElement): Promise<void> {
+  if (link.dataset.swimState || w.__isMobileUI?.() || w.__isMobileDevice?.() ||
+      !matchMedia('(hover: hover) and (pointer: fine)').matches) return;
+  const frames = link.querySelectorAll<HTMLImageElement>('.home-workshop-frames img[data-frame-src]');
+  if (!frames.length) return;
+  link.dataset.swimState = 'loading';
+  try {
+    await Promise.all(Array.from(frames, frame => {
+      frame.src = frame.dataset.frameSrc!;
+      return frame.decode();
+    }));
+    link.dataset.swimState = 'ready';
+  } catch {
+    delete link.dataset.swimState;
+  }
+}
+
 function warmCover(url: string): Promise<void> | void {
   if (covers.has(url)) return;
   covers.add(url);
@@ -120,11 +137,13 @@ function enqueueHomeMedia(mobile: boolean): void {
 
 async function refresh(): Promise<void> {
   if (!mounted || !w.swup?.preload) return;
-  if (!canPreload()) { clearQueue(); return; }
   const mobile = !!w.__isMobileUI?.();
   const current = mobile
     ? document.querySelector<HTMLElement>('.m-home-track [aria-hidden="false"]')
     : Array.from(document.querySelectorAll<HTMLElement>('main > .home-article-list')).find(el => el.style.display !== 'none') || null;
+  const workshopLink = current?.querySelector<HTMLElement>('.home-workshop-link');
+  if (workshopLink) void loadWorkshopFrames(workshopLink);
+  if (!canPreload()) { clearQueue(); return; }
   if (page === document.body && group === current) return;
   clearQueue();
   page = document.body;
@@ -135,8 +154,8 @@ async function refresh(): Promise<void> {
   if (current) schedule = new AbortController();
   const signal = schedule?.signal;
   if (current && signal) {
-    // Use the actual cards so the paint and the preload share one image request.
-    const images = current.querySelectorAll<HTMLImageElement>('.article-image img');
+    // Only visible card covers should hold up the page preload queue.
+    const images = current.querySelectorAll<HTMLImageElement>('.article-image img:not([data-frame-src])');
     const decoded = Promise.all(Array.from(images, image => {
       image.fetchPriority = 'high';
       image.loading = 'eager';

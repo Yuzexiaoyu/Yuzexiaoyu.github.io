@@ -180,6 +180,18 @@ window.__runMermaid = async function() {
     {{- with partial "helper/image" (dict "Image" .Params.image "Resources" .Resources) -}}
       <link rel="preload" as="image" href="{{ .Permalink }}">
     {{- end -}}
+    {{- with partial "home/workshop-frames.html" . -}}
+      {{- range . -}}
+        <link rel="preload" as="image" href="{{ .Permalink }}" media="not all" data-workshop-frame-preload>
+      {{- end -}}
+      <script>
+      if (!window.__isMobileDevice?.() && !window.__isMobileUI?.()) {
+        for (const link of document.querySelectorAll('link[data-workshop-frame-preload]')) {
+          link.media = '(hover: hover) and (pointer: fine)';
+        }
+      }
+      </script>
+    {{- end -}}
   {{- end -}}
 {{- end -}}
 

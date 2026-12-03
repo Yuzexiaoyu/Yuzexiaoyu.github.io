@@ -2,9 +2,16 @@
  * Scroll-wheel page navigation for paginated list pages.
  * 纯本地分页：所有文章在构建时已渲染到 HTML 中，翻页仅切换 display，零网络请求。
  */
-import { pagePreload } from './page-preload';
+import { loadWorkshopFrames, pagePreload } from './page-preload';
 
 (window as any).__pagePreload = pagePreload;
+
+// Retry an interrupted frame load when the pointer enters the card.
+document.addEventListener('pointerover', event => {
+  if (!(event.target instanceof Element) || event.pointerType === 'touch') return;
+  const link = event.target.closest<HTMLElement>('.home-workshop-link');
+  if (link) void loadWorkshopFrames(link);
+});
 
 /* ------------------------------------------------------------------ */
 /*  Constants                                                          */

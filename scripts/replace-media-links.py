@@ -178,6 +178,13 @@ def replace_links(html_file, new_domain, public_dir):
             '.glb', '.pdf', '.zip', '.epub',
         )
         new_host = new_domain.replace('https://', '').replace('http://', '').rstrip('/')
+        # The workshop animation assigns src after the device check. Match the preload URL.
+        for tag in soup.find_all('img', attrs={'data-frame-src': True}):
+            src = tag['data-frame-src']
+            if 'yuzexiaoyu.space' in src and new_host not in src:
+                tag['data-frame-src'] = src.replace('yuzexiaoyu.space', new_host)
+                changed = True
+
         for tag in soup.find_all('link'):
             rels = tag.get('rel', [])
             if not any(r in ('preload', 'prefetch') for r in rels):

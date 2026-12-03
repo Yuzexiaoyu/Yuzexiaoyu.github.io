@@ -1,0 +1,7 @@
+{{- $frames := slice -}}
+{{- range .Params.hoverFrames -}}
+  {{- with $.Resources.Get . -}}
+    {{- $frames = $frames | append (. | fingerprint) -}}
+  {{- end -}}
+{{- end -}}
+{{- return $frames -}}
