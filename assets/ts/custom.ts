@@ -2,7 +2,8 @@
  * Scroll-wheel page navigation for paginated list pages.
  * 纯本地分页：所有文章在构建时已渲染到 HTML 中，翻页仅切换 display，零网络请求。
  */
-import { loadWorkshopFrames, pagePreload } from './page-preload';
+import { loadWorkshopFrames } from './home-workshop-frames';
+import { pagePreload } from './page-preload';
 
 (window as any).__pagePreload = pagePreload;
 

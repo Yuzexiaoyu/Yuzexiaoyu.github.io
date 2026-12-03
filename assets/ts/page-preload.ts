@@ -1,4 +1,5 @@
 import { canPreload, connection } from './preload-policy';
+import { loadWorkshopFrames } from './home-workshop-frames';
 
 type Task = () => Promise<unknown> | void;
 type FetchArgs = {url: string; options: RequestInit};
@@ -15,23 +16,6 @@ let running = 0;
 let watchingWorkshop = false;
 let workshopRequests = 0;
 let onWorkshopRequest: (() => void) | undefined;
-
-export async function loadWorkshopFrames(link: HTMLElement): Promise<void> {
-  if (link.dataset.swimState || w.__isMobileUI?.() || w.__isMobileDevice?.() ||
-      !matchMedia('(hover: hover) and (pointer: fine)').matches) return;
-  const frames = link.querySelectorAll<HTMLImageElement>('.home-workshop-frames img[data-frame-src]');
-  if (!frames.length) return;
-  link.dataset.swimState = 'loading';
-  try {
-    await Promise.all(Array.from(frames, frame => {
-      frame.src = frame.dataset.frameSrc!;
-      return frame.decode();
-    }));
-    link.dataset.swimState = 'ready';
-  } catch {
-    delete link.dataset.swimState;
-  }
-}
 
 function warmCover(url: string): Promise<void> | void {
   if (covers.has(url)) return;

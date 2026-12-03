@@ -171,6 +171,43 @@ section.home-article-list > .home-workshop-card {
 
   .home-workshop-frames { display: none; }
 
+  .home-workshop-loading {
+    position: absolute;
+    z-index: 2;
+    inset: auto auto 8% 6%;
+    box-sizing: border-box;
+    width: 46%;
+    max-width: 144px;
+    align-items: center;
+    gap: 7px;
+    padding: 5px 9px;
+    border-radius: 999px;
+    background: rgba(12, 23, 78, .86);
+    color: #fff3dc;
+    font-size: 11px;
+    font-weight: 650;
+    font-variant-numeric: tabular-nums;
+    line-height: 1.2;
+    pointer-events: none;
+
+    &:not([hidden]) { display: flex; }
+
+    progress {
+      flex: 1;
+      min-width: 0;
+      height: 5px;
+      appearance: none;
+      overflow: hidden;
+      border: 0;
+      border-radius: 999px;
+      background: rgba(255, 243, 220, .24);
+
+      &::-webkit-progress-bar { background: transparent; }
+      &::-webkit-progress-value { background: #fff3dc; }
+      &::-moz-progress-bar { background: #fff3dc; }
+    }
+  }
+
   @media (hover: hover) and (pointer: fine) {
     html:not([data-ui="mobile"]) & .home-workshop-link[data-swim-state="ready"]:hover .home-workshop-frames {
       display: block;
