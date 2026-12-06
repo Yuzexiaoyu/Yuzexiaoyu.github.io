@@ -1,4 +1,5 @@
 import {CONTACT_QQ, escapeHTML as e, setStatus, Settings} from './workshop-shared';
+import {resourceAttribute, bindResources} from './workshop-resources';
 
 export type OpenContact = (list: string, settings: Settings) => void;
 
@@ -51,7 +52,8 @@ export function bindWorkshopContact(root: HTMLElement, signal: AbortSignal): Ope
 
   return (list, settings) => {
     text.value = list;
-    qr.innerHTML = settings.qq_image ? `<img class="wk-contact-qr" src="${e(settings.qq_image.url)}" alt="店主 QQ 联系二维码">` : '';
+    qr.innerHTML = settings.qq_image ? `<img class="wk-contact-qr" ${resourceAttribute(settings.qq_image.url)} alt="店主 QQ 联系二维码">` : '';
+    bindResources(qr);
     setStatus(feedback, '');
     if (!dialog.open) dialog.showModal();
     body.scrollTop = 0;

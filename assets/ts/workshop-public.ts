@@ -53,6 +53,16 @@ export async function preloadPublicCatalog(source: string): Promise<void> {
   }
 }
 
+export async function workshopPreloadCatalog(source: string): Promise<Catalog> {
+  const ready = preloadPublicCatalog(source);
+  const local = localPreload;
+  await ready;
+  if (source !== 'local') return loadSnapshot();
+  const entries = await local!;
+  const settings = await api<Settings>('/api/settings');
+  return {version: 1, entries: entries.entries, settings};
+}
+
 // Only the local build talks to the local API. Public hosting serves a snapshot.
 export async function publicApi<T>(url: string, signal?: AbortSignal, refresh = false): Promise<T> {
   signal?.throwIfAborted();

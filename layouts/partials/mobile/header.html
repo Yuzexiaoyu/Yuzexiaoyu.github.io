@@ -3,7 +3,7 @@
   <div class="m-heading">
     <a class="m-brand" href="{{ .Site.Home.RelPermalink }}">
       {{- with partial "helper/image" (dict "Image" .Site.Params.sidebar.avatar "Resources" resources) }}
-      <img src="{{ .Permalink }}" width="32" height="32" alt="">
+      <img src="{{ .Permalink }}"{{ if hasPrefix $.Layout "print-" }} loading="lazy"{{ end }} width="32" height="32" alt="">
       {{- end }}
       <span>{{ .Site.Title }}</span>
     </a>

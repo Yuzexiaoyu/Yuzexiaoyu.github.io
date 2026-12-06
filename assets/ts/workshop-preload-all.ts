@@ -1,0 +1,102 @@
+import {workshopPreloadCatalog} from './workshop-public';
+import {productVideoSource} from './workshop-preload';
+import {warmResourceWithFallback, reserveResource, originalResource} from './workshop-resources';
+import {canPreload} from './preload-policy';
+
+const w = window as any;
+let pending: Promise<void> | undefined;
+let complete = false;
+
+function whenVisibleOnline(): Promise<void> {
+  if (canPreload()) return Promise.resolve();
+  return new Promise(resolve => {
+    const check = () => {
+      if (!canPreload()) return;
+      document.removeEventListener('visibilitychange', check);
+      window.removeEventListener('online', check);
+      resolve();
+    };
+    document.addEventListener('visibilitychange', check);
+    window.addEventListener('online', check);
+  });
+}
+
+export function preloadEntireWorkshop(source: string): Promise<void> {
+  if (complete) return Promise.resolve();
+  if (pending) return pending;
+  w.__workshopScope.priority = true;
+  pending = (async () => {
+    const catalog = await workshopPreloadCatalog(source);
+    const tasks: (() => Promise<unknown>)[] = [];
+    const urls = new Set<string>();
+    const fallbacks = new Map<string, string>();
+    const pages = new Set<string>(['/prints/']);
+    const video = document.createElement('video');
+    const add = (url?: string | null, fallback?: string | null) => {
+      if (!url) return;
+      const key = originalResource(url);
+      if (urls.has(key)) return;
+      urls.add(key);
+      reserveResource(key);
+      if (fallback && originalResource(fallback) !== key) fallbacks.set(key, fallback);
+    };
+    for (const entry of catalog.entries.filter(entry => entry.status === 'published')) {
+      pages.add(`/prints/detail/?id=${encodeURIComponent(entry.id!)}`);
+      if (entry.topic) pages.add(`/prints/${encodeURIComponent(entry.topic)}/`);
+      entry.images.forEach(asset => add(asset.url));
+      entry.videos?.forEach(asset => add(productVideoSource(video, asset).url, asset.url));
+      add(entry.model?.brotli_url?.startsWith('https:') ? entry.model.brotli_url : entry.model?.url, entry.model?.url);
+    }
+    add(catalog.settings.qq_image?.url);
+    const swup = w.swup;
+    if (swup?.preload) {
+      for (const path of pages) tasks.push(async () => {
+        const page = await swup.preload(path);
+        if (!page?.html) throw new Error(`Workshop page failed: ${path}`);
+        const parsed = new DOMParser().parseFromString(page.html, 'text/html');
+        const root = parsed.querySelector('[data-workshop]');
+        if (!root) { swup.cache.delete(path); throw new Error('Invalid workshop page'); }
+        root.querySelectorAll('img[src]').forEach(image => add(image.getAttribute('src')));
+        root.querySelectorAll('template').forEach(template => {
+          template.content.querySelectorAll('img[src]').forEach(image => add(image.getAttribute('src')));
+        });
+        root.querySelectorAll('audio[src]').forEach(audio => add(audio.getAttribute('src')));
+        const topicSource = w.WorkshopTopic?.preloadSource?.(root);
+        add(topicSource);
+        const module = parsed.querySelector<HTMLTemplateElement>('[data-expedition-imprint]')?.dataset.expeditionImprint;
+        if (module) tasks.push(() => import(module));
+        parsed.querySelectorAll<HTMLLinkElement>('link[rel="stylesheet"]').forEach(link => {
+          if (link.getAttribute('href')?.includes('expedition-imprint')) tasks.push(async () => {
+            const response = await fetch(link.getAttribute('href')!, {cache:'force-cache'});
+            if (!response.ok) throw new Error('Workshop stylesheet failed');
+            await response.arrayBuffer();
+          });
+        });
+      });
+    }
+    let failures = 0;
+    const run = async () => {
+      while (tasks.length) {
+        await whenVisibleOnline();
+        const task = tasks.shift();
+        if (!task) return;
+        try { await task(); }
+        catch {
+          // A transient failure must not poison the shared cache or the rest of the queue.
+          await whenVisibleOnline();
+          try { await task(); } catch { failures++; }
+        }
+      }
+    };
+    await Promise.all(Array.from({length: 6}, run));
+    for (const url of urls) tasks.push(() => warmResourceWithFallback(url, fallbacks.get(url)));
+    if (catalog.entries.some(entry => entry.model)) tasks.push(() => w.WorkshopApp.loadViewer());
+    await Promise.all(Array.from({length: 6}, run));
+    complete = failures === 0;
+    w.__workshopPreloadStatus = {complete, failures, resources: urls.size, pages: pages.size};
+  })().finally(() => {
+    pending = undefined;
+    w.__workshopScope.priority = false;
+  });
+  return pending;
+}

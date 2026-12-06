@@ -1,8 +1,10 @@
 import {canPreload, connection} from './preload-policy';
 import type {Asset} from './workshop-shared';
+import {readyResource, resourceSource, originalResource} from './workshop-resources';
 
 export function bindGalleryPhotos(stage: HTMLImageElement, status: HTMLElement, photos: Asset[],
                                   signal: AbortSignal, visible: (index: number) => boolean) {
+  photos = photos.map(photo => ({...photo, url: photo.url ? originalResource(photo.url) : null}));
   // Retain completed gallery images until the detail is closed so switching back
   // or changing color reuses the same fetch. The initial cover belongs to stage.
   const loaded = new Map<string, HTMLImageElement | null>();
@@ -25,8 +27,11 @@ export function bindGalleryPhotos(stage: HTMLImageElement, status: HTMLElement, 
     const photo = new Image();
     photo.fetchPriority = priority;
     photo.decoding = 'async';
-    photo.src = url;
-    const ready = photo.decode().then(() => {
+    const ready = readyResource(url).then(source => {
+      if (signal.aborted || loading.get(url)?.photo !== photo) return;
+      photo.src = source;
+      return photo.decode();
+    }).then(() => {
       if (loading.get(url)?.photo !== photo) return;
       loaded.set(url, photo);
       unavailable.delete(url);
@@ -57,7 +62,7 @@ export function bindGalleryPhotos(stage: HTMLImageElement, status: HTMLElement, 
       discardRequests(true);
       return;
     }
-    const cover = stage.getAttribute('src');
+    const cover = resourceSource(stage);
     if (cover && stage.complete && stage.naturalWidth && !loaded.has(cover)) loaded.set(cover, null);
     if (photos.every(photo => !photo.url || loaded.has(photo.url))) {
       markAllLoaded();
@@ -106,21 +111,24 @@ export function bindGalleryPhotos(stage: HTMLImageElement, status: HTMLElement, 
     const previous = loading.get(photos[selectedIndex]?.url ?? '');
     if (previous && selectedIndex !== index) previous.photo.fetchPriority = 'low';
     selectedIndex = index;
+    stage.setAttribute('data-resource-src', originalResource(url));
     const current = ++selection;
     const isCurrent = () => current === selection && !signal.aborted;
     pending = failed = false;
     try {
-      if (stage.getAttribute('src') === url && stage.complete && !stage.naturalWidth) {
+      if (resourceSource(stage) === url && stage.complete && !stage.naturalWidth) {
         stage.removeAttribute('src');
       }
-      if (stage.getAttribute('src') !== url) {
+      if (!stage.getAttribute('src') || resourceSource(stage) !== url) {
         if (!loaded.has(url)) {
           pending = true;
           updateStatus();
           await request(url, 'high');
           if (!isCurrent()) return;
         }
-        stage.src = url;
+        const source = await readyResource(url);
+        if (!isCurrent()) return;
+        stage.src = source;
       }
       pending = false;
       updateStatus();

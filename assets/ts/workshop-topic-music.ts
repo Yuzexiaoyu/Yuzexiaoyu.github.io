@@ -1,3 +1,4 @@
+import {resourceSource, clearResource, bindResources, pendingResource, readyResource, setResource} from './workshop-resources';
 type SitePlayer = {
   audio: HTMLAudioElement;
   pause(): void;
@@ -12,6 +13,7 @@ export function primeTopicMusic(root: HTMLElement, signal: AbortSignal) {
     const card = event.target instanceof Element ? event.target.closest('.wk-topic-card') : null;
     const music = card?.querySelector<HTMLAudioElement>('[data-topic-music]');
     if (!music) return;
+    bindResources(card!);
 
     // WebKit grants playback to the element used in the click handler. Reuse it after Swup replaces the page.
     primedMusic = music;
@@ -23,7 +25,8 @@ export function primeTopicMusic(root: HTMLElement, signal: AbortSignal) {
 export function bindTopicMusic(root: HTMLElement, signal: AbortSignal) {
   const track = root.querySelector<HTMLAudioElement>('[data-topic-music]');
   if (!track) return;
-  const music = primedMusic?.src === track.src ? primedMusic : track;
+  bindResources(root);
+  const music = primedMusic && resourceSource(primedMusic) === resourceSource(track) ? primedMusic : track;
   primedMusic = undefined;
   if (music !== track) track.replaceWith(music);
 
@@ -51,7 +54,7 @@ export function bindTopicMusic(root: HTMLElement, signal: AbortSignal) {
   }, {signal});
   signal.addEventListener('abort', () => {
     music.pause();
-    music.removeAttribute('src');
+    clearResource(music);
     music.load();
     previousPlayer?.play();
   }, {once: true});
@@ -60,6 +63,9 @@ export function bindTopicMusic(root: HTMLElement, signal: AbortSignal) {
   return () => {
     if (started) return;
     started = true;
-    play();
+    const source = resourceSource(music);
+    if (source && pendingResource(source)) {
+      void readyResource(source).then(url => { if (!signal.aborted) { setResource(music, url); play(); } });
+    } else play();
   };
 }

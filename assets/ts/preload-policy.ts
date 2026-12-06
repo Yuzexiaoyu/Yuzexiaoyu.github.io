@@ -2,8 +2,7 @@ type NetworkConnection = EventTarget & {effectiveType?: string};
 export const connection = (navigator as Navigator & {connection?: NetworkConnection}).connection;
 
 export function canPreload(): boolean {
-  return !document.hidden && navigator.onLine !== false &&
-    !['slow-2g', '2g', '3g'].includes(connection?.effectiveType || '');
+  return !document.hidden && navigator.onLine !== false;
 }
 
 export function cancelPreloadOnPause(cancel: () => void, signal?: AbortSignal): void {

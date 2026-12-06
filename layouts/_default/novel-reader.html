@@ -135,6 +135,7 @@ window.__initNovelReader = function() {
   // The inline loader can set the body class before the parser reaches the template's body tag.
   document.body.classList.add('template-novel-reader');
   var mobile = !!(window.__isMobileUI && window.__isMobileUI());
+  var blogSignal = window.__workshopScope.blogSignal;
   var pagesPerView = mobile ? 1 : 2;
   var disposed = false;
   var mobileListeners = [];
@@ -468,7 +469,7 @@ window.__initNovelReader = function() {
     try {
       if (mobile) mobileFetch = new AbortController();
       var fetchTimer = mobile ? setTimeout(function() { if (mobileFetch) mobileFetch.abort(); }, 30000) : null;
-      var resp = await fetch('/novel/' + volKey + '.epub', mobile ? { signal: mobileFetch.signal } : undefined);
+      var resp = await fetch('/novel/' + volKey + '.epub', {signal: mobile ? mobileFetch.signal : blogSignal});
       if (!resp.ok) throw new Error('HTTP ' + resp.status);
       var buf = await resp.arrayBuffer();
       if (fetchTimer) clearTimeout(fetchTimer);
@@ -574,7 +575,7 @@ window.__initNovelReader = function() {
       if (loadingEl) loadingEl.style.display = 'none';
       contentEl.style.opacity = '';
     } catch (err) {
-      if (mobile && (disposed || token !== loadToken)) return;
+      if (blogSignal.aborted || (mobile && (disposed || token !== loadToken))) return;
       console.error('[novel-reader] loadVolume failed:', err);
       if (loadingEl) {
         loadingEl.style.display = '';
@@ -1769,7 +1770,7 @@ window.__initNovelReader = function() {
     // 按需加载 JSZip（仅 reader 触发注入，其余页面不拉 97KB）
     var loadJsZip = window.__loadJsZip ? window.__loadJsZip() : Promise.resolve();
     loadJsZip.then(function() {
-      if (mobile && disposed) return;
+      if (blogSignal.aborted || disposed || !root.isConnected) return;
       loadVolume(VOLUMES[state.currentVolIndex].key);
     }).catch(function(err) {
       console.error('[novel-reader] JSZip 加载失败:', err);

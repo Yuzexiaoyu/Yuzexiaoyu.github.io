@@ -1,5 +1,6 @@
 import {Asset, Entry, firstVideoIndexForColor} from './workshop-shared';
 import {canPreload, cancelPreloadOnPause} from './preload-policy';
+import {setResource, clearResource, resourceSource, originalResource, pendingResource, resourceUrl} from './workshop-resources';
 
 const pages = new Map<string, Promise<unknown>>();
 const failedAv1 = new Set<string>();
@@ -16,9 +17,9 @@ export function productVideoSource(video: HTMLVideoElement, asset: Asset) {
 export function useOriginalVideo(video: HTMLVideoElement, asset?: Asset): boolean {
   const alternative = asset?.av1?.url;
   if (!video.error || video.error.code === MediaError.MEDIA_ERR_ABORTED ||
-      !alternative || !asset?.url || alternative === asset.url || video.getAttribute('src') !== alternative) return false;
+      !alternative || !asset?.url || alternative === asset.url || resourceSource(video) !== originalResource(alternative)) return false;
   failedAv1.add(alternative);
-  video.src = asset.url;
+  setResource(video, asset.url);
   return true;
 }
 
@@ -27,7 +28,7 @@ function discardWarmVideo() {
   const {video, events} = warmed;
   warmed = undefined;
   events.abort();
-  video.removeAttribute('src');
+  clearResource(video);
   video.load();
 }
 
@@ -48,7 +49,7 @@ function warmVideo(entry: Entry) {
     if (useOriginalVideo(video, asset)) video.preload = preloadMode(asset.size);
     else discardWarmVideo();
   }, {signal: events.signal});
-  video.src = source.url!;
+  setResource(video, source.url!);
 }
 
 export function takePreloadedVideo(url?: string | null): HTMLVideoElement | undefined {
@@ -76,7 +77,7 @@ export function preloadDetailVideos(stage: HTMLVideoElement | null, videos: Asse
         pending?.controller.abort();
         return;
       }
-      const current = player.getAttribute('src');
+      const current = resourceSource(player);
       if (current !== previousSource) {
         // Leave streams the user has already selected in the native media cache.
         if (previousSource) prepared.add(previousSource);
@@ -90,13 +91,20 @@ export function preloadDetailVideos(stage: HTMLVideoElement | null, videos: Asse
       }
       if (pending) return;
 
-      const sources = videos.map(asset => productVideoSource(player, asset).url).filter((url): url is string => !!url);
+      const sources = videos.map(asset => productVideoSource(player, asset).url).filter((url): url is string => !!url).map(originalResource);
+      for (const url of sources) if (resourceUrl(url) !== url) prepared.add(url);
       if (sources.every(url => prepared.has(url))) { resolve(); return; }
       // Only warm unselected videos. A suspended player can resume its own Range request.
       const url = sources.find(url => url !== current && !prepared.has(url) && !unavailable.has(url));
       if (!url) return;
       const controller = new AbortController();
       pending = {url, controller};
+      const shared = pendingResource(url);
+      if (shared) {
+        void shared.then(() => prepared.add(url)).catch(() => unavailable.add(url))
+          .finally(() => { pending = undefined; advance(); });
+        return;
+      }
       void fetch(url, {signal: controller.signal, priority: 'low'}).then(async response => {
         if (!response.ok || !response.body) throw new Error('Video preload failed');
         // Drain to EOF without keeping another copy of the video in JS memory.

@@ -268,7 +268,6 @@ function destroyMobilePage(): void {
   if (toc) delete toc.__tocAutoCollapseObserver;
   w.__destroyMobileReader?.();
   w.__destroyMobileMermaid?.();
-  w.__searchInstance?.destroy?.();
   document.querySelector<HTMLDetailsElement>('.m-navigation')?.removeAttribute('open');
 }
 

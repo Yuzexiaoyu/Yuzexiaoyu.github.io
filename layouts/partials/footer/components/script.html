@@ -198,6 +198,8 @@ function __pickNextBookshelfAnim() {
 function __warmVideo(url) {
   return new Promise(function(res) {
     try {
+      var signal = window.__workshopScope.blogSignal;
+      if (signal.aborted) return res();
       if (window.__warmVideoEl && window.__warmVideoEl.src && window.__warmVideoEl.src.indexOf(url) !== -1) {
         return res();
       }
@@ -230,6 +232,15 @@ function __warmVideo(url) {
       v.src = url;
       document.documentElement.appendChild(v);
       window.__warmVideoEl = v;
+      signal.addEventListener('abort', function() {
+        if (window.__warmVideoEl === v) {
+          window.__warmVideoEl = null;
+          v.removeAttribute('src');
+          v.load();
+          v.remove();
+        }
+        res();
+      }, {once:true});
       // canplaythrough 在离屏元素上可能被浏览器限流迟迟不触发，20s 兜底
       setTimeout(res, 20000);
     } catch (e) { res(); }
@@ -237,7 +248,7 @@ function __warmVideo(url) {
 }
 
 window.__warmNextBookshelfVideo = function() {
-  if (!window.__pagePreload?.allowed() || window.__bookshelfIntroActive) return;
+  if (window.__workshopScope.blogSignal.aborted || !window.__pagePreload?.allowed() || window.__bookshelfIntroActive) return;
   var url = __pickNextBookshelfAnim();
   if (url) return __warmVideo(url);
 };
@@ -432,6 +443,7 @@ window.__playBookshelfIntro = function(opts) {
 };
 
 function startBookshelfIntro() {
+  if (window.__workshopScope.blogSignal.aborted) return;
   // Also guard delayed loader callbacks before creating a video or pausing music.
   if (skipBookshelfIntro()) {
     window.__bookshelfIntroConsumed = true;
@@ -492,6 +504,7 @@ function startBookshelfIntro() {
   var failTimer, maxTimer;
 
   function cleanup() {
+    blogSignal.removeEventListener('abort', finish);
     document.removeEventListener('keydown', onKeydown);
     if (failTimer) clearTimeout(failTimer);
     if (maxTimer) clearTimeout(maxTimer);
@@ -501,7 +514,7 @@ function startBookshelfIntro() {
     if (done) return;
     done = true;
     // 恢复 BGM（仅当进入动画前在播放）
-    if (resumeAudio) {
+    if (resumeAudio && !blogSignal.aborted) {
       resumeAudio = false;
       try { if (window.aplayerInstance) window.aplayerInstance.play(); } catch (e) {}
     }
@@ -509,6 +522,10 @@ function startBookshelfIntro() {
     if (typeof window.setWarpSpeedSlow === 'function') window.setWarpSpeedSlow();
     cleanup();
     try { video.pause(); } catch (e) {}
+    if (blogSignal.aborted) {
+      video.removeAttribute('src');
+      video.load();
+    }
     overlay.classList.remove('is-visible');
     overlay.classList.add('is-closing');
     var removed = false;
@@ -537,6 +554,8 @@ function startBookshelfIntro() {
 
   function onKeydown() { finish(); }
 
+  var blogSignal = window.__workshopScope.blogSignal;
+  blogSignal.addEventListener('abort', finish, {once:true});
   overlay.addEventListener('click', finish);
   document.addEventListener('keydown', onKeydown);
   video.addEventListener('ended', finish, { once: true });
@@ -584,6 +603,13 @@ document.addEventListener('DOMContentLoaded', function() {
   if (swup) return;
 
   swup = new Swup({
+    resolveUrl: function(href) {
+      var url = new URL(href, location.href);
+      if (url.pathname === '/prints/detail/' && url.searchParams.has('id')) {
+        return url.pathname + '?id=' + encodeURIComponent(url.searchParams.get('id'));
+      }
+      return url.pathname + url.search;
+    },
     containers: ['body'],
     animationSelector: 'body',   // 抑制 "[swup] No elements found" 警告；animationDuration=0 已关闭动画
     animationDuration: 0,
@@ -596,6 +622,11 @@ document.addEventListener('DOMContentLoaded', function() {
   });
 
   swupReady = true;
+  swup.hooks.before('content:replace', function(visit) {
+    if (window.__workshopScope.isWorkshop(visit.to.url) && visit.to.document) {
+      window.__reuseWorkshopResources?.(visit.to.document);
+    }
+  });
   // Reuse the catalog already on screen instead of fetching it again just to cache it.
   if (document.querySelector('[data-workshop="catalog"]')) {
     swup.cache.set(location.pathname + location.search, {
@@ -612,6 +643,8 @@ document.addEventListener('DOMContentLoaded', function() {
 
   swup.hooks.on('visit:start', function(visit) {
     window.__pagePreload?.stop();
+    if (window.__workshopScope?.isWorkshop(visit.to.url)) window.__workshopScope.setPage(visit.to.url);
+    window.__searchInstance?.destroy();
     // Catalog/detail visits share their shell; keep navigation and mobile chrome mounted.
     var workshopRoute = /^\/prints\/(?:detail\/)?(?:[?#]|$)/;
     var withinWorkshop = workshopRoute.test(visit.from.url) && workshopRoute.test(visit.to.url) && !!document.querySelector('[data-workshop]');
@@ -657,6 +690,8 @@ document.addEventListener('DOMContentLoaded', function() {
   });
 
   swup.hooks.on('page:view', function() {
+    window.__workshopScope.setPage(location.href);
+    window.__runBlogPlayer?.();
     if (window.__runWorkshop) window.__runWorkshop();
     if (typeof window.__prefetchAdjacent === 'function') window.__prefetchAdjacent();
 
@@ -706,9 +741,7 @@ document.addEventListener('DOMContentLoaded', function() {
     }
 
     // Swup 切到搜索页 → 初始化搜索
-    if (document.querySelector('.template-search') && typeof window.__initSearch === 'function') {
-      window.__initSearch();
-    }
+    window.__runSearch?.();
     if (window.initMobilePage) window.initMobilePage();
 
     // Swup 切到新页面后重新执行 Mermaid 图表渲染（图表元素在 body 中，
@@ -738,6 +771,7 @@ function cleanupGiscus() {
 }
 
 function loadGiscus() {
+  if (window.__workshopScope.blogSignal.aborted) return;
   var noComments = document.body.classList.contains('no-comments');
   if (noComments) return;
 

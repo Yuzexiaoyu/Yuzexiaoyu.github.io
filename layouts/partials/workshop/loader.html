@@ -64,6 +64,7 @@
     // Restore the scope after parsing and after every Swup body replacement.
     document.body.classList.toggle('template-workshop', !!root);
     if (!root) return;
+    window.__bindWorkshopResources?.(root);
     var kind = root.dataset.workshop;
     if (kind === 'topic') window.WorkshopTopic.mount(root);
     if (kind === 'catalog') window.WorkshopTopic.prepareCatalog(root);
@@ -76,11 +77,16 @@
   };
   window.__warmWorkshop = function(signal){
     if (signal.aborted || !window.__pagePreload?.allowed()) return Promise.resolve();
-    return prepare('/prints/').then(function(){
-      if (!signal.aborted && window.__pagePreload.allowed()) {
+    if (!window.__workshopWarmPromise) {
+      window.__workshopScope.priority = true;
+      window.__workshopWarmPromise = prepare('/prints/').then(function(){
         return window.WorkshopApp.preload(dataSource);
-      }
-    });
+      }).finally(function(){
+        window.__workshopWarmPromise = null;
+        window.__workshopScope.priority = false;
+      });
+    }
+    return window.__workshopWarmPromise;
   };
   document.addEventListener('DOMContentLoaded',window.__runWorkshop);
   window.addEventListener('pageshow',function(event){if(event.persisted)window.__runWorkshop();});

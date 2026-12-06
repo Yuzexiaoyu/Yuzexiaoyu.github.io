@@ -2,10 +2,8 @@ import { canPreload, connection } from './preload-policy';
 import { loadWorkshopFrames } from './home-workshop-frames';
 
 type Task = () => Promise<unknown> | void;
-type FetchArgs = {url: string; options: RequestInit};
 const w = window as any;
 const WORKSHOP_PAGE = '/prints/';
-const COVER_WAIT_MS = 1800;
 const covers = new Set<string>();
 let mounted = false;
 let page: HTMLElement | null = null;
@@ -13,12 +11,10 @@ let group: HTMLElement | null = null;
 let schedule: AbortController | undefined;
 let queue: Task[] = [];
 let running = 0;
-let watchingWorkshop = false;
-let workshopRequests = 0;
-let onWorkshopRequest: (() => void) | undefined;
 
 function warmCover(url: string): Promise<void> | void {
-  if (covers.has(url)) return;
+  const signal: AbortSignal = w.__workshopScope.blogSignal;
+  if (signal.aborted || covers.has(url)) return;
   covers.add(url);
   return new Promise(resolve => {
     const image = new Image();
@@ -26,11 +22,14 @@ function warmCover(url: string): Promise<void> | void {
     image.fetchPriority = 'low';
     const finish = (loaded: boolean) => {
       clearTimeout(timer);
+      signal.removeEventListener('abort', cancel);
       image.onload = image.onerror = null;
       if (!loaded) covers.delete(url);
       resolve();
     };
-    const timer = window.setTimeout(() => { image.removeAttribute('src'); finish(false); }, 10000);
+    const cancel = () => { image.removeAttribute('src'); finish(false); };
+    const timer = window.setTimeout(cancel, 10000);
+    signal.addEventListener('abort', cancel, {once:true});
     image.onload = () => finish(true);
     image.onerror = () => finish(false);
     image.src = url;
@@ -40,7 +39,7 @@ function warmCover(url: string): Promise<void> | void {
 // Keep the same two slots across page/group changes. An in-flight HTML request
 // can still satisfy a click via Swup while the pending work is replaced.
 function pump(): void {
-  while (running < 2 && queue.length && canPreload()) {
+  while (running < 2 && queue.length && canPreload() && !w.__workshopScope.priority) {
     const task = queue.shift()!;
     running++;
     (async () => {
@@ -53,7 +52,6 @@ function pump(): void {
 function clearQueue(): void {
   schedule?.abort();
   schedule = undefined;
-  onWorkshopRequest = undefined;
   queue = [];
   page = group = null;
 }
@@ -78,39 +76,8 @@ async function preloadPage(url: string): Promise<void> {
   if (result && !/<main\b[^>]*\bclass=["'][^"']*\bmain\b/.test(result.html)) w.swup.cache.delete(url);
 }
 
-function watchWorkshopRequests(): void {
-  if (watchingWorkshop || !w.swup?.hooks) return;
-  watchingWorkshop = true;
-  w.swup.hooks.replace('fetch:request', (visit: unknown, args: FetchArgs, send: (visit: unknown, args: FetchArgs) => Promise<Response>) => {
-    const response = send(visit, args);
-    if (args.url !== WORKSHOP_PAGE) return response;
-    workshopRequests++;
-    const notify = onWorkshopRequest;
-    onWorkshopRequest = undefined;
-    notify?.();
-    return response.finally(() => { workshopRequests--; });
-  });
-}
-
-async function preloadWorkshopPage(signal: AbortSignal): Promise<void> {
-  const warmVideo = () => {
-    if (!signal.aborted && canPreload()) w.WorkshopTopic?.preloadHomeVideo?.();
-  };
-  // Hover or focus can have already dispatched the request before the covers settle.
-  if (workshopRequests || w.swup.cache.has(WORKSHOP_PAGE)) warmVideo();
-  else onWorkshopRequest = warmVideo;
-  try {
-    await preloadPage(WORKSHOP_PAGE);
-    if (!signal.aborted && canPreload()) w.WorkshopTopic?.preloadHomePage?.();
-  } finally {
-    if (onWorkshopRequest === warmVideo) {
-      onWorkshopRequest = undefined;
-      if (w.swup.cache.has(WORKSHOP_PAGE)) warmVideo();
-    }
-  }
-}
-
 function enqueueHomeMedia(mobile: boolean): void {
+  if (w.__workshopScope.blogSignal.aborted) return;
   queue.push(() => w.__warmNextBookshelfVideo?.());
   for (const url of (w.__preloadData?.novelCovers || []).slice(0, mobile ? 4 : 8)) {
     queue.push(() => warmCover(url));
@@ -121,6 +88,10 @@ function enqueueHomeMedia(mobile: boolean): void {
 
 async function refresh(): Promise<void> {
   if (!mounted || !w.swup?.preload) return;
+  if (w.__workshopScope.blogSignal.aborted) {
+    if (canPreload()) void w.__warmWorkshop?.(new AbortController().signal).catch(() => {});
+    return;
+  }
   const mobile = !!w.__isMobileUI?.();
   const current = mobile
     ? document.querySelector<HTMLElement>('.m-home-track [aria-hidden="false"]')
@@ -132,12 +103,11 @@ async function refresh(): Promise<void> {
   clearQueue();
   page = document.body;
   group = current;
-  // Swup handles link intent here; leave bandwidth for the visible workshop.
-  if (!current && document.querySelector('[data-workshop]')) return;
   const urls = new Set<string>();
-  if (current) schedule = new AbortController();
-  const signal = schedule?.signal;
+  schedule = new AbortController();
+  const signal = schedule.signal;
   if (current && signal) {
+    w.__workshopScope.priority = true;
     // Only visible card covers should hold up the page preload queue.
     const images = current.querySelectorAll<HTMLImageElement>('.article-image img:not([data-frame-src])');
     const decoded = Promise.all(Array.from(images, image => {
@@ -147,17 +117,24 @@ async function refresh(): Promise<void> {
     }));
     await new Promise<void>(resolve => {
       const finish = () => {
-        clearTimeout(timeout);
         signal.removeEventListener('abort', finish);
         resolve();
       };
-      // Keep slow images loading in their reserved slots while the queue proceeds.
-      const timeout = window.setTimeout(finish, COVER_WAIT_MS);
       signal.addEventListener('abort', finish, {once: true});
       void decoded.then(finish);
     });
     if (signal.aborted || !canPreload()) return;
+    try { await w.__warmWorkshop?.(signal); }
+    catch { /* Failed resources remain retryable on the next visit. */ }
+    finally { if (!w.__workshopWarmPromise) w.__workshopScope.priority = false; }
+    if (signal.aborted || !canPreload()) return;
+  } else if (w.__workshopWarmPromise) {
+    await w.__workshopWarmPromise.catch(() => {});
+    if (signal.aborted || !canPreload()) return;
+  } else {
+    w.__workshopScope.priority = false;
   }
+  w.__runBlogPlayer?.();
   const articles = current?.querySelectorAll<HTMLAnchorElement>('.article-title a') || [];
   const menu = document.querySelectorAll<HTMLAnchorElement>(mobile ? '.m-navigation nav a[href]' : '#main-menu a[href]');
   for (const link of [...Array.from(articles).slice(0, 6), ...menu]) {
@@ -168,24 +145,17 @@ async function refresh(): Promise<void> {
   const enqueuePages = () => {
     for (const url of urls) queue.push(() => preloadPage(url));
   };
-  if (signal) {
+  if (current) {
     urls.delete(WORKSHOP_PAGE);
-    queue.push(async () => {
-      try { await w.__warmWorkshop?.(signal); }
-      catch { /* Opening the workshop can retry. Other pages can still warm. */ }
-      if (signal.aborted || !canPreload()) return;
-      enqueuePages();
-      afterLoadIdle(() => enqueueHomeMedia(mobile), signal);
-    }, () => preloadWorkshopPage(signal));
-  } else {
-    enqueuePages();
+    afterLoadIdle(() => enqueueHomeMedia(mobile), signal);
   }
+  enqueuePages();
   pump();
 }
 
 export const pagePreload = {
   allowed: canPreload,
-  start() { mounted = true; watchWorkshopRequests(); refresh(); },
+  start() { mounted = true; refresh(); },
   stop() { mounted = false; clearQueue(); },
   refresh
 };

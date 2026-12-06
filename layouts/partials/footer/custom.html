@@ -1,17 +1,7 @@
 <!-- 播放器容器 -->
 <div id="aplayer"></div>
 
-<!-- 播放器仅在桌面端加载 -->
-<script>
-if (window.__isMobileUI && window.__isMobileUI()) {
-  document.getElementById('aplayer')?.remove();
-} else {
-  var playerScript = document.createElement('script');
-  playerScript.src = '/lib/aplayer/APlayer.min.js';
-  document.head.appendChild(playerScript);
-}
-</script>
-
+{{- $musicScript := resources.Get "ts/music-uploads.ts" | js.Build (dict "minify" hugo.IsProduction) -}}
 <script>
 (function() {
   if (window.aplayerInstance) return;
@@ -28,25 +18,27 @@ if (window.__isMobileUI && window.__isMobileUI()) {
     {{- end }}
   ];
   if (window.__isMobileUI?.()) {
+    document.getElementById('aplayer')?.remove();
     var warmAudio;
     window.__enableAudioPreload = function() {
-      if (warmAudio || !playlist[0]?.url) return;
+      var signal = window.__workshopScope.blogSignal;
+      if (signal.aborted || warmAudio || !playlist[0]?.url) return;
       var audio = new Audio();
       warmAudio = audio;
       audio.preload = 'metadata';
-      audio.addEventListener('error', function() { warmAudio = null; }, {once: true});
+      audio.addEventListener('error', function() { if (warmAudio === audio) warmAudio = null; }, {once: true});
+      signal.addEventListener('abort', function() {
+        audio.removeAttribute('src');
+        audio.load();
+        warmAudio = null;
+      }, {once:true});
       audio.src = playlist[0].url;
     };
     return;
   }
   
   function initPlayer() {
-    if (window.aplayerInstance) return;
-    // APlayer.min.js 已加 defer，轮询等库就绪
-    if (typeof APlayer === 'undefined') {
-      setTimeout(initPlayer, 50);
-      return;
-    }
+    if (window.__workshopScope.blogSignal.aborted || window.aplayerInstance) return;
 
     var ap = new APlayer({
       container: document.getElementById('aplayer'),
@@ -54,7 +46,7 @@ if (window.__isMobileUI && window.__isMobileUI()) {
       autoplay: false,
       loop: 'all',
       order: 'list',
-      preload: 'none',
+      preload: audioPreloadRequested ? 'metadata' : 'none',
       volume: 0.7,
       mutex: true,
       lrcType: 0,
@@ -122,19 +114,56 @@ if (window.__isMobileUI && window.__isMobileUI()) {
     }
     
     window.aplayerInstance = ap;
+    var uploads = document.createElement('script');
+    uploads.src = '{{ $musicScript.RelPermalink }}';
+    document.head.appendChild(uploads);
   }
-  
-  // 立即初始化播放器 UI（封面图等立即加载），但音频预加载先关闭。
-  // 等预加载链全部完成后由 __enableAudioPreload 切换到 metadata，
-  // 避免与封面图预加载抢带宽。
-  initPlayer();
 
-  var __audioPreloadEnabled = false;
+  var playerScript, playerStyle, boundSignal, suspended, audioPreloadRequested = false;
+  window.__runBlogPlayer = function() {
+    var signal = window.__workshopScope.blogSignal;
+    if (signal.aborted || window.__workshopScope.priority) return;
+    if (signal !== boundSignal) {
+      boundSignal = signal;
+      signal.addEventListener('abort', function() {
+        var ap = window.aplayerInstance;
+        if (!ap?.audio.src) return;
+        var audio = ap.audio;
+        suspended = {src:audio.src, time:audio.currentTime, playing:!audio.paused};
+        ap.pause();
+        audio.preload = 'none';
+        audio.removeAttribute('src');
+        audio.load();
+      }, {once:true});
+    }
+    if (suspended) {
+      var ap = window.aplayerInstance;
+      ap.audio.src = suspended.src;
+      if (suspended.time) ap.audio.currentTime = suspended.time;
+      if (suspended.playing) ap.play();
+      suspended = null;
+    }
+    if (window.aplayerInstance) return;
+    if (!playerStyle) {
+      playerStyle = document.createElement('link');
+      playerStyle.rel = 'stylesheet';
+      playerStyle.href = '/lib/aplayer/APlayer.min.css';
+      document.head.appendChild(playerStyle);
+    }
+    if (typeof APlayer !== 'undefined') { initPlayer(); return; }
+    if (playerScript) return;
+    playerScript = document.createElement('script');
+    playerScript.src = '/lib/aplayer/APlayer.min.js';
+    playerScript.onload = initPlayer;
+    playerScript.onerror = function() { playerScript.remove(); playerScript = null; };
+    document.head.appendChild(playerScript);
+  };
+  window.__runBlogPlayer();
+
   window.__enableAudioPreload = function() {
-    if (__audioPreloadEnabled) return;
-    __audioPreloadEnabled = true;
+    audioPreloadRequested = true;
     var ap = window.aplayerInstance;
-    if (!ap || !ap.audio) return;
+    if (window.__workshopScope.blogSignal.aborted || !ap?.audio || ap.audio.preload === 'metadata') return;
     ap.audio.preload = 'metadata';
     // 若正在播放则不 load()，否则会重置 audio 元素打断播放
     if (!ap.audio.paused) return;

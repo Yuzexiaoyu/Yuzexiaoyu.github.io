@@ -1,5 +1,6 @@
 import {bindTopicMusic, primeTopicMusic} from './workshop-topic-music';
 import {canPreload, cancelPreloadOnPause} from './preload-policy';
+import {setResource, clearResource, resourceSource, originalResource, readyResource, bindResources} from './workshop-resources';
 
 let mounted: HTMLElement | null = null;
 let controller: AbortController | undefined;
@@ -16,12 +17,12 @@ function preloadItemCovers(urls: CoverUrls) {
     image.fetchPriority = 'low';
     image.onerror = () => covers.delete(url);
     covers.set(url, image);
-    image.src = url;
+    setResource(image, url);
   }
 }
 
 function releaseVideo(video: HTMLVideoElement) {
-  video.removeAttribute('src');
+  clearResource(video);
   video.load();
 }
 
@@ -52,7 +53,7 @@ function warmVideo(topic: Topic, preload: 'metadata' | 'auto') {
   const mobile = document.documentElement.dataset.ui === 'mobile';
   const [source] = selectCandidates(topic.sources, video, mobile && portraitQuery(topic.sources).matches);
   if (!source) return;
-  if (current?.src === source) {
+  if (current && resourceSource(current) === originalResource(source)) {
     if (preload === 'auto') current.preload = 'auto';
     return;
   }
@@ -64,7 +65,7 @@ function warmVideo(topic: Topic, preload: 'metadata' | 'auto') {
   video.addEventListener('error', () => {
     if (warmed?.video === video) warmed = undefined;
   }, {once:true});
-  video.src = source;
+  setResource(video, source);
 }
 
 function warmTopicPage(topic: Topic) {
@@ -169,6 +170,7 @@ function mount(root: HTMLElement) {
     }).catch(() => {});
   }
   const startMusic = bindTopicMusic(root, signal);
+  bindResources(root);
   let video = root.querySelector<HTMLVideoElement>('[data-topic-video]')!;
   const template = root.querySelector<HTMLTemplateElement>('[data-topic-video-sources]');
   if (!video || !template) {
@@ -185,9 +187,9 @@ function mount(root: HTMLElement) {
   const tallPoster = posters?.querySelector('img[data-tall]')?.getAttribute('src') ||
     root.querySelector<HTMLTemplateElement>('[data-topic-portrait-poster]')?.content.querySelector('img')?.getAttribute('src');
   const playButton = root.querySelector<HTMLButtonElement>('[data-topic-video-play]');
-  let candidates = selectCandidates(template, video, mobile, mobile && portrait.matches);
+  let candidates = selectCandidates(template, video, mobile && portrait.matches);
   if (preloaded) {
-    if (!preloaded.error && preloaded.src === candidates[0]) {
+    if (!preloaded.error && resourceSource(preloaded) === originalResource(candidates[0])) {
       // Keep the in-flight request and buffered bytes owned by this media element.
       for (const attribute of video.attributes) preloaded.setAttribute(attribute.name, attribute.value);
       video.replaceWith(preloaded);
@@ -215,13 +217,17 @@ function mount(root: HTMLElement) {
     video.classList.remove('is-playing');
     if (index >= candidates.length) { offerPlayback(); return; }
     if (playButton) playButton.hidden = true;
-    if (video.src !== candidates[index] || video.error) video.src = candidates[index];
-    play();
+    const selected = candidates[index];
+    void readyResource(selected).then(source => {
+      if (signal.aborted || candidates[index] !== selected) return;
+      if (video.src !== source || video.error) setResource(video, source);
+      play();
+    });
   }
 
   function selectSources() {
     const tall = mobile && portrait.matches;
-    poster.src = (tall && tallPoster) || widePoster;
+    setResource(poster, (tall && tallPoster) || widePoster);
     poster.hidden = !mobile;
     candidates = selectCandidates(template, video, tall);
     index = 0;
@@ -258,4 +264,11 @@ cancelPreloadOnPause(() => {
   if (warmed && !warmed.navigating) discardWarmVideo();
 });
 
-(window as any).WorkshopTopic = {mount, destroy, prepareCatalog, setCatalogItemCovers, preloadHomePage, preloadHomeVideo};
+(window as any).WorkshopTopic = {mount, destroy, prepareCatalog, setCatalogItemCovers, preloadHomePage, preloadHomeVideo,
+  preloadSource(root: ParentNode) {
+    const topic = findTopic(root);
+    if (!topic) return;
+    const mobile = document.documentElement.dataset.ui === 'mobile';
+    return selectCandidates(topic.sources, document.createElement('video'), mobile && portraitQuery(topic.sources).matches)[0];
+  }
+};

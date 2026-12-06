@@ -201,6 +201,7 @@ class Search {
         let results: pageData[];
         try { results = await this.searchKeywords(keywords); }
         catch (error) {
+            if (this.lifecycle.signal.aborted) return;
             if (!this.mobile) throw error;
             if (version === this.searchVersion && !this.lifecycle.signal.aborted) this.resultTitle.innerText = '搜索加载失败，请重新输入或刷新重试';
             return;
@@ -225,7 +226,7 @@ class Search {
         if (!this.data) {
             /// Not fetched yet
             const jsonURL = this.form.dataset.json;
-            this.data = await fetch(jsonURL).then(res => res.json());
+            this.data = await fetch(jsonURL, {signal: this.lifecycle.signal}).then(res => res.json());
             const parser = new DOMParser();
 
             for (const item of this.data) {
@@ -257,8 +258,8 @@ class Search {
             this.doSearch(keywords.split(' '));
         }
 
-        this.input.addEventListener('input', eventHandler);
-        this.input.addEventListener('compositionend', eventHandler);
+        this.input.addEventListener('input', eventHandler, {signal: this.lifecycle.signal});
+        this.input.addEventListener('compositionend', eventHandler, {signal: this.lifecycle.signal});
     }
 
     private clear(invalidate = true) {
@@ -270,7 +271,7 @@ class Search {
     private bindQueryStringChange() {
         window.addEventListener('popstate', (e) => {
             this.handleQueryString()
-        }, this.mobile ? { signal: this.lifecycle.signal } : undefined)
+        }, { signal: this.lifecycle.signal })
     }
 
     private handleQueryString() {

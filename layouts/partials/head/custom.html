@@ -8,6 +8,8 @@
 {{- $mobileConfig := resources.FromString "mobile-config-v2.js" (printf "window.__mobileEnabled=%t;" $mobileEnabled) -}}
 <script src="{{ $mobileConfig.RelPermalink }}"></script>
 <script src="{{ "js/mobile-mode.js" | relURL }}?v=2"></script>
+{{- $isWorkshop := hasPrefix .Layout "print-" -}}
+<script>{{ (resources.Get "js/workshop-load-scope.js").Content | safeJS }}</script>
 {{ partial "workshop/intro.html" . }}
 {{- if $mobileEnabled -}}
   {{- if .IsHome -}}
@@ -26,8 +28,10 @@
 {{/* ════ 外部域名预连接（DNS + TCP + TLS 提前握手，省 100-300ms）════
      R2 CDN（所有媒体）、jsdelivr（Mermaid）、giscus（评论） */}}
 <link rel="preconnect" href="https://cdn.yuzexiaoyu.space" crossorigin>
+{{ if not $isWorkshop }}
 <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
 <link rel="preconnect" href="https://giscus.app" crossorigin>
+{{ end }}
 
 {{- /* 分页已改为纯本地切换，无需网络预取 */ -}}
 
@@ -51,18 +55,6 @@
 {{- end -}}
 {{ partial "workshop/loader.html" . }}
 
-{{/* 播放器样式仅在桌面端加载。 */}}
-<script>
-if (!(window.__isMobileUI && window.__isMobileUI())) {
-  var playerStyle = document.createElement('link');
-  playerStyle.rel = 'preload';
-  playerStyle.as = 'style';
-  playerStyle.href = '/lib/aplayer/APlayer.min.css';
-  playerStyle.onload = function () { this.onload = null; this.rel = 'stylesheet'; };
-  document.head.appendChild(playerStyle);
-}
-</script>
-
 {{/* 小说阅读器用 JSZip 解压 EPUB（自写 reader 不依赖 epub.js）
      本地加载，按需注入（仅 reader 触发），其余页面不拉 97KB */}}
 <script>
@@ -83,22 +75,22 @@ window.__loadJsZip = function() {
 };
 </script>
 
-{{/* 搜索脚本全局加载（defer），仅定义 window.__initSearch()，不自动执行。
-     确保 Swup 导航到搜索页时函数可用 */}}
+{{/* Direct search visits load the bundle in the search template. Swup needs it on demand. */}}
 {{- $searchOpts := dict "minify" hugo.IsProduction "JSXFactory" "createElement" -}}
 {{- $searchScript := resources.Get "ts/search.tsx" | js.Build $searchOpts -}}
-<script src="{{ $searchScript.RelPermalink }}" defer></script>
-
-{{/* 用户上传曲目模块：jsmediatags 按需注入（仅上传时拉 53KB），
-     模块自启动等待 window.aplayerInstance 后恢复/注入入口 */}}
-{{- $musicOpts := dict "minify" hugo.IsProduction -}}
-{{- $musicScript := resources.Get "ts/music-uploads.ts" | js.Build $musicOpts -}}
 <script>
-if (!(window.__isMobileUI && window.__isMobileUI())) {
-  var musicScript = document.createElement('script');
-  musicScript.src = '{{ $musicScript.RelPermalink }}';
-  document.head.appendChild(musicScript);
-}
+window.__runSearch = function() {
+  if (!document.querySelector('.search-result')) return;
+  window.searchResultTitleTemplate = '{{ T "search.resultTitle" }}';
+  if (window.__initSearch) { window.__initSearch(); return; }
+  if (document.getElementById('swup-search-script')) return;
+  var script = document.createElement('script');
+  script.id = 'swup-search-script';
+  script.src = '{{ $searchScript.RelPermalink }}';
+  script.onload = function() { if (document.querySelector('.search-result')) window.__initSearch?.(); };
+  script.onerror = function() { script.remove(); };
+  document.head.appendChild(script);
+};
 </script>
 
 {{/* ──── Mermaid 图表支持（按需加载，不被 Swup body swap 影响）────
@@ -147,11 +139,13 @@ window.__loadMermaidLib = function() {
 window.__runMermaid = async function() {
   var els = document.querySelectorAll('.mermaid');
   if (!els.length) return;
+  var signal = window.__workshopScope.blogSignal;
+  if (signal.aborted) return;
   try {
     await window.__loadMermaidLib();
-    if (typeof mermaid === 'undefined') return;
+    if (signal.aborted || typeof mermaid === 'undefined') return;
     var mod = await import(window.__mermaidModuleUrl);
-    await mod.initMermaidPage(window.__mermaidConfig);
+    if (!signal.aborted) await mod.initMermaidPage(window.__mermaidConfig);
   } catch(e) {
     console.error('Mermaid init failed:', e);
   }
@@ -170,7 +164,7 @@ window.__runMermaid = async function() {
   {{- end -}}
 {{- end -}}
 {{/* 头像保持默认预载优先级，给关键脚本和样式留出带宽。 */}}
-{{- if $avatarUrl }}
+{{- if and $avatarUrl (not $isWorkshop) }}
 <link rel="preload" as="image" href="{{ $avatarUrl }}">
 {{- end }}
 
