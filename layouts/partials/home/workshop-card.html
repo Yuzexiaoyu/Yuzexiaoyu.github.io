@@ -1,9 +1,10 @@
 {{- $title := .Page.Title -}}
 {{- $name := strings.TrimSuffix "工坊" $title -}}
+{{- $cover := .Image.Resource | fingerprint -}}
 <article class="has-image home-pinned-card home-workshop-card">
     <div class="article-image">
         <a class="home-workshop-link" href="{{ .Page.RelPermalink }}" aria-label="进入{{ $title }}">
-            <img class="home-workshop-cover" src="{{ .Image.Permalink }}" width="{{ .Image.Width }}" height="{{ .Image.Height }}" alt="" loading="lazy" decoding="async">
+            <img class="home-workshop-cover" src="{{ $cover.Permalink }}" width="{{ $cover.Width }}" height="{{ $cover.Height }}" alt="" loading="lazy" decoding="async">
             {{- with and (not .Mobile) (partial "home/workshop-frames.html" .Page) }}
             <span class="home-workshop-frames" aria-hidden="true">
                 {{- range . }}

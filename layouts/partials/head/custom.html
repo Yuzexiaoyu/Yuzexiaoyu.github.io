@@ -173,20 +173,11 @@ window.__runMermaid = async function() {
 {{/* The first home card is shared by both layouts. Native lazy loading handles the rest. */}}
 {{- if .IsHome -}}
   {{- range first 1 (partial "home/pages.html" .) -}}
+    {{- $isWorkshopCover := eq .Layout "print-catalog" -}}
     {{- with partial "helper/image" (dict "Image" .Params.image "Resources" .Resources) -}}
-      <link rel="preload" as="image" href="{{ .Permalink }}">
-    {{- end -}}
-    {{- with partial "home/workshop-frames.html" . -}}
-      {{- range . -}}
-        <link rel="preload" as="image" href="{{ .Permalink }}" media="not all" data-workshop-frame-preload>
-      {{- end -}}
-      <script>
-      if (!window.__isMobileDevice?.() && !window.__isMobileUI?.()) {
-        for (const link of document.querySelectorAll('link[data-workshop-frame-preload]')) {
-          link.media = '(hover: hover) and (pointer: fine)';
-        }
-      }
-      </script>
+      {{- $cover := . -}}
+      {{- if $isWorkshopCover }}{{ $cover = .Resource | fingerprint }}{{ end -}}
+      <link rel="preload" as="image" href="{{ $cover.Permalink }}">
     {{- end -}}
   {{- end -}}
 {{- end -}}

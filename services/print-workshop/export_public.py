@@ -147,11 +147,23 @@ def encode_product_photo(data):
         return encoded.getvalue()
 
 
+def encode_contact_qr(data):
+    # Keep every module at its original resolution; no thumbnailing or cropping.
+    from PIL import Image, ImageOps
+
+    with Image.open(BytesIO(data)) as source:
+        image = ImageOps.exif_transpose(source).convert("RGBA" if source.has_transparency_data else "RGB")
+        image.info.clear()
+        encoded = BytesIO()
+        image.save(encoded, format="WEBP", quality=90, method=6)
+        return encoded.getvalue()
+
+
 def build_snapshot(store, media):
     photos = {}
     videos = {}
 
-    def public_asset(asset, *, product_photo=False):
+    def public_asset(asset, *, product_photo=False, contact_qr=False):
         if asset is None:
             return None
         if asset["kind"] not in ("image", "video", "model"):
@@ -163,13 +175,13 @@ def build_snapshot(store, media):
         if source.is_symlink() or source.resolve().parent != store.media:
             raise ValueError("Asset must remain inside local media storage")
         asset_id, size = asset["id"], asset["size"]
-        if product_photo and asset["ext"] != "svg":
-            if asset_id in photos:
+        if (product_photo or contact_qr) and asset["ext"] != "svg":
+            if product_photo and asset_id in photos:
                 return photos[asset_id]
             original = source.read_bytes()
             if len(original) != size or hashlib.sha256(original).hexdigest() != asset_id:
-                raise ValueError("Local product photo integrity mismatch")
-            encoded = encode_product_photo(original)
+                raise ValueError("Local image integrity mismatch")
+            encoded = encode_contact_qr(original) if contact_qr else encode_product_photo(original)
             asset_id = hashlib.sha256(encoded).hexdigest()
             filename, size = asset_id + ".webp", len(encoded)
             (media / filename).write_bytes(encoded)
@@ -226,7 +238,7 @@ def build_snapshot(store, media):
         entries.append(public)
     settings = store.settings()
     return {"version": 1, "entries": entries,
-            "settings": {"name": settings["name"], "qq_image": public_asset(settings["qq_image"])}}
+            "settings": {"name": settings["name"], "qq_image": public_asset(settings["qq_image"], contact_qr=True)}}
 
 
 def replace_watched_snapshot(stage, output, previous):

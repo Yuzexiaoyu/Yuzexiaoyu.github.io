@@ -50,9 +50,11 @@ class ExportTests(unittest.TestCase):
         product_image = payload["entries"][0]["images"][0]
         qr = payload["settings"]["qq_image"]
         self.assertNotEqual(product_image["id"], qr["id"])
-        self.assertEqual(qr["id"], self.image["id"])
-        self.assertEqual(qr["url"], f'/workshop/media/{self.image["id"]}.png')
-        self.assertEqual((self.output / "media" / Path(qr["url"]).name).read_bytes(), self.png)
+        self.assertNotEqual(qr["id"], self.image["id"])
+        self.assertTrue(qr["url"].endswith('.webp'))
+        with Image.open(self.output / "media" / Path(qr["url"]).name) as decoded:
+            self.assertEqual((decoded.format, decoded.size), ("WEBP", (16, 12)))
+        self.assertEqual((self.store.media / f'{self.image["id"]}.png').read_bytes(), self.png)
         self.assertEqual(len(list((self.output / "media").iterdir())), 4)
         self.assertEqual(verify_snapshot(self.output), payload)
         self.assertEqual((payload["entries"][0]["fixed_price"], payload["entries"][0]["weight_g"]), (39, 120))
@@ -64,6 +66,17 @@ class ExportTests(unittest.TestCase):
         payload = export_public(self.store.folder, self.output)
         self.assertEqual(payload["entries"], [])
         self.assertEqual(list((self.output / "media").iterdir()), [])
+
+    def test_contact_qr_keeps_full_resolution_and_private_original(self):
+        original = image_bytes(Image.new("RGB", (1400, 1400), "#202429"))
+        source = self.store.save_asset("contact.png", original)
+        self.store.save_settings({"qq_asset": source["id"]})
+        payload = export_public(self.store.folder, self.output)
+        qr = payload["settings"]["qq_image"]
+        with Image.open(self.output / "media" / Path(qr["url"]).name) as decoded:
+            self.assertEqual((decoded.format, decoded.size), ("WEBP", (1400, 1400)))
+        self.assertEqual((self.store.media / f'{source["id"]}.png').read_bytes(), original)
+        self.assertEqual(verify_snapshot(self.output), payload)
 
     def test_approved_video_pair_is_shared_and_remaps_color_previews(self):
         original_id = self.video["id"]

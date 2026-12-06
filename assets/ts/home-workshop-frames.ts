@@ -1,9 +1,16 @@
+import { canPreload } from './preload-policy';
+
 const device = window as Window & {
   __isMobileUI?: () => boolean;
   __isMobileDevice?: () => boolean;
+  __workshopPreloadStatus?: {complete: boolean};
+  __workshopScope?: {blogSignal: AbortSignal};
 };
 
 export async function loadWorkshopFrames(link: HTMLElement): Promise<void> {
+  // Decorative frames must never compete with the workshop, including on hover.
+  if (!device.__workshopPreloadStatus?.complete || !canPreload() ||
+      device.__workshopScope?.blogSignal.aborted || !link.isConnected) return;
   if (link.dataset.swimState || device.__isMobileUI?.() || device.__isMobileDevice?.() ||
       !matchMedia('(hover: hover) and (pointer: fine)').matches) return;
 
@@ -14,7 +21,10 @@ export async function loadWorkshopFrames(link: HTMLElement): Promise<void> {
   link.dataset.swimState = 'loading';
   cover.loading = 'eager';
   const decoded = await Promise.allSettled([cover, ...frames].map(async image => {
-    if (image.dataset.frameSrc) image.src = image.dataset.frameSrc;
+    if (image.dataset.frameSrc) {
+      image.fetchPriority = 'low';
+      image.src = image.dataset.frameSrc;
+    }
     return image.decode();
   }));
 

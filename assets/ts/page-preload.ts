@@ -134,6 +134,8 @@ async function refresh(): Promise<void> {
   } else {
     w.__workshopScope.priority = false;
   }
+  // The first fish cover is already visible; only now fetch its four hover frames.
+  if (workshopLink) void loadWorkshopFrames(workshopLink);
   w.__runBlogPlayer?.();
   const articles = current?.querySelectorAll<HTMLAnchorElement>('.article-title a') || [];
   const menu = document.querySelectorAll<HTMLAnchorElement>(mobile ? '.m-navigation nav a[href]' : '#main-menu a[href]');
