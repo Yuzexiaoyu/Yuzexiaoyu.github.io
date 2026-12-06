@@ -4,13 +4,17 @@ type Resource = {promise: Promise<string>; url?: string; start: () => void};
 const w = window as any;
 const resources: Map<string, Resource> = w.__workshopResources ??= new Map();
 const originals: Map<string, string> = w.__workshopResourceOriginals ??= new Map();
+// Deployment rewrites this base alongside the catalog; local previews stay local.
+const mediaBase = new URL(document.querySelector<HTMLMetaElement>('meta[name="workshop-media-base"]')?.content
+  || '/workshop/media/', document.baseURI);
 
 export function originalResource(url: string): string {
   const original = originals.get(url) ?? new URL(url, document.baseURI).href;
   const parsed = new URL(original);
-  // Exported card HTML may use the CDN while the catalog keeps same-origin URLs.
-  return parsed.pathname.startsWith('/workshop/media/')
-    ? new URL(parsed.pathname + parsed.search, location.origin).href : original;
+  // Relative, main-site and CDN forms must share both the key and the CDN request.
+  return parsed.pathname.startsWith('/workshop/media/') &&
+      (parsed.origin === location.origin || parsed.origin === mediaBase.origin)
+    ? new URL(parsed.pathname.slice('/workshop/media/'.length) + parsed.search, mediaBase).href : original;
 }
 
 export function resourceUrl(url: string): string {

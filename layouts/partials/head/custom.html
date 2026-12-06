@@ -5,9 +5,11 @@
      - 开关开启时设置 html[data-ui="mobile"]
      ════════════════════════════════════════════════════════════════ */}}
 {{- $mobileEnabled := .Site.Params.mobile.enabled | default false -}}
-{{- $mobileConfig := resources.FromString "mobile-config-v2.js" (printf "window.__mobileEnabled=%t;" $mobileEnabled) -}}
+{{- $mobileConfig := resources.FromString "mobile-config.js" (printf "window.__mobileEnabled=%t;" $mobileEnabled) | fingerprint -}}
 <script src="{{ $mobileConfig.RelPermalink }}"></script>
-<script src="{{ "js/mobile-mode.js" | relURL }}?v=2"></script>
+{{- $mobileMode := resources.FromString "js/mobile-mode.js" (readFile "static/js/mobile-mode.js") | minify | fingerprint -}}
+<script src="{{ $mobileMode.RelPermalink }}"></script>
+<meta name="workshop-media-base" content="{{ "/workshop/media/" | absURL }}">
 {{- $isWorkshop := hasPrefix .Layout "print-" -}}
 <script>{{ (resources.Get "js/workshop-load-scope.js").Content | safeJS }}</script>
 {{ partial "workshop/intro.html" . }}

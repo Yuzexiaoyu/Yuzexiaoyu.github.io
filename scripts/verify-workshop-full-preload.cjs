@@ -7,6 +7,7 @@ const {test, before, after} = require('node:test');
 const {chromium, devices} = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
 const root = path.resolve(process.env.HUGO_BUILD_DIR || '.local/workshop-full-preload/site');
 const base = 'http://127.0.0.1:48216';
+const cdn = 'https://cdn.yuzexiaoyu.space';
 const catalog = JSON.parse(fs.readFileSync(path.join(root, 'workshop/catalog.json')));
 const mime = {'.html':'text/html','.js':'text/javascript','.css':'text/css','.json':'application/json','.webp':'image/webp','.png':'image/png','.jpg':'image/jpeg','.svg':'image/svg+xml','.mp4':'video/mp4','.webm':'video/webm','.m4a':'audio/mp4','.mp3':'audio/mpeg','.glb':'model/gltf-binary','.woff2':'font/woff2'};
 let server, browser;
@@ -55,35 +56,41 @@ after(async () => {await browser?.close(); await new Promise(resolve => server?.
 async function makePage(device) {
   const context = await browser.newContext(devices[device]);
   const page = await context.newPage();
-  const errors = [], requests = [];
+  const errors = [], requests = [], cdnRequests = [];
   page.on('pageerror', e => errors.push(e.message));
   page.on('request', r => {if(r.url().startsWith(base)) requests.push(new URL(r.url()).pathname + new URL(r.url()).search);});
+  page.on('request', r => {if(r.url().startsWith(cdn+'/')) cdnRequests.push(r.url());});
   await page.addInitScript(() => {
     if (navigator.connection) Object.defineProperty(navigator.connection,'effectiveType',{get:()=>'3g'});
   });
-  return {context,page,errors,requests};
+  return {context,page,errors,requests,cdnRequests};
 }
 
 for (const device of ['Desktop Chrome','Pixel 7']) {
   test(device + ': all published content warms on 3G and navigation reuses bytes', {timeout:90000}, async () => {
-    const {context,page,errors,requests} = await makePage(device);
+    const {context,page,errors,requests,cdnRequests} = await makePage(device);
     try {
       // Production rewrites catalog media and rendered card images to the CDN.
-      // Keep those URLs in the page while verifying they share the same resource keys.
+      // Fulfill the real CDN requests locally; navigation must reuse those bytes.
       if (device === 'Pixel 7') {
-        const cdn = 'https://cdn.yuzexiaoyu.space';
         await page.route('**/workshop/catalog.json', async route => {
           const response = await route.fetch();
           const body = (await response.text()).replaceAll('"/workshop/media/', '"'+cdn+'/workshop/media/');
           await route.fulfill({response, body});
         });
-        await page.route('**/prints/**', async route => {
-          if (!new URL(route.request().url()).pathname.endsWith('/')) return route.continue();
+        await page.route(base+'/**', async route => {
+          if (!new URL(route.request().url()).pathname.endsWith('/')) return route.fallback();
           const response = await route.fetch();
           const body = (await response.text()).replaceAll(base+'/workshop/media/', cdn+'/workshop/media/');
           await route.fulfill({response, body});
         });
-        await page.route(cdn+'/**', route => route.abort('failed'));
+        await page.route(cdn+'/**', async route => {
+          const url = new URL(route.request().url());
+          const response = await route.fetch({url:base+url.pathname+url.search});
+          await route.fulfill({response, headers:{...response.headers(),
+            'access-control-allow-origin':base,
+            'access-control-expose-headers':'Content-Length,Content-Range,Accept-Ranges'}});
+        });
       }
       await page.goto(base + '/', {waitUntil:'domcontentloaded'});
       await page.waitForFunction(() => window.__workshopPreloadStatus, null, {timeout:60000});
@@ -91,14 +98,29 @@ for (const device of ['Desktop Chrome','Pixel 7']) {
       assert.equal(status.failures, 0, JSON.stringify(status));
       assert.equal(status.complete, true);
       const keys = await page.evaluate(() => [...window.__workshopResources.keys()]);
+      const mediaOrigin = device === 'Pixel 7' ? cdn : base;
       for (const entry of catalog.entries.filter(e=>e.status==='published')) {
-        for (const image of entry.images) assert.ok(keys.includes(base+image.url), image.url);
-        if(entry.model) assert.ok(keys.includes(base+entry.model.url), entry.model.url);
+        for (const image of entry.images) assert.ok(keys.includes(mediaOrigin+image.url), image.url);
+        if(entry.model) assert.ok(keys.includes(mediaOrigin+entry.model.url), entry.model.url);
+      }
+      if (device === 'Pixel 7') {
+        assert.ok(cdnRequests.some(url=>url.includes('/workshop/media/')), 'preloads bypassed the CDN');
+        assert.deepEqual(requests.filter(url=>url.startsWith('/workshop/media/')), [], 'media fetched from main origin');
+        const aliases = await page.evaluate(({path,base,cdn}) => {
+          const template = document.createElement('template');
+          template.innerHTML = [path,base+path,cdn+path].map(src=>`<img src="${src}">`).join('');
+          const root = template.content;
+          window.__reuseWorkshopResources(root);
+          return [...root.children].map(img=>img.getAttribute('src'));
+        }, {path:catalog.entries[0].images[0].url,base,cdn});
+        assert.ok(aliases.every(url=>url.startsWith('blob:')));
+        assert.equal(new Set(aliases).size,1, 'relative, main-site and CDN forms did not share bytes');
       }
       const streams = await page.evaluate(() => [...window.__workshopStreams.keys()]);
       assert.equal(streams.filter(url=>/scene-loop.*\.(mp4|webm)$/.test(url)).length,1);
       assert.ok(streams.some(url=>url.endsWith('lumiere-aac-v3.m4a')));
       const before = requests.length;
+      const cdnBefore = cdnRequests.length;
       await page.evaluate(() => window.swup.navigate('/prints/'));
       await page.locator('[data-workshop="catalog"] [data-workshop-item]').first().waitFor();
       await page.locator('[data-catalog-topic]').click();
@@ -120,6 +142,8 @@ for (const device of ['Desktop Chrome','Pixel 7']) {
       assert.match(await page.locator('[data-stage-video]').getAttribute('src'),/^blob:/);
       const extra = requests.slice(before).filter(url=>/^\/prints\/(?:detail\/|expedition-33\/|$)|^\/workshop\/media\//.test(url));
       assert.deepEqual(extra,[], 'navigation fetched warmed content again');
+      assert.equal(cdnRequests.length, cdnBefore, 'navigation fetched CDN media again');
+      if (device === 'Pixel 7') assert.deepEqual(requests.filter(url=>url.startsWith('/workshop/media/')), []);
       assert.deepEqual(errors,[]);
       console.log(device, JSON.stringify(status));
     } finally {await context.close();}

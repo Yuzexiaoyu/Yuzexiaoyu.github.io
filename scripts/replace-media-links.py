@@ -67,6 +67,12 @@ def replace_links(html_file, new_domain, public_dir):
 
         # ========== 原有逻辑（不变，继续处理DOM标签） ==========
         soup = BeautifulSoup(raw_content, 'html.parser')
+
+        # Use the same deployment origin for shared preload keys and real requests.
+        media_base = soup.find('meta', attrs={'name': 'workshop-media-base'})
+        if media_base is not None and media_base.get('content') != new_domain + '/workshop/media/':
+            media_base['content'] = new_domain + '/workshop/media/'
+            changed = True
         
         # 提取当前HTML文件相对于public/的路径（用于拼接相对路径）
         try:

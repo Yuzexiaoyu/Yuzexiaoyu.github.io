@@ -16,6 +16,7 @@
 
 - HTML 使用 Swup 缓存和在途 Promise。详情按 `id` 共享页面壳，配色、填充率及来源参数仍保留在实际地址中。
 - 图片、物品视频和模型按规范化 URL 去重；下载结果保存为当前页面会话的 Blob URL。导航插入 DOM 前替换媒体地址，动态媒体也读同一份缓存。
+- `/workshop/media/` 使用页面的 `workshop-media-base` 统一地址。部署脚本将此基址与目录 JSON 一起指向 CDN；相对路径、主站地址和 CDN 地址共用同一个 CDN 请求与缓存键，本地预览仍使用本地文件。
 - 专题视频和音频保留原生播放元素及缓冲数据；点击时复用同一元素，边下载边播放，不等待完整 Blob。离开专题时暂停，返回后继续复用，浏览器可以按需发起后续 Range 请求。
 - 资源仍在排队或下载时，实际访问提升/等待同一请求，避免另开下载。
 - 页面导航不清除共享缓存；整页刷新后重新建立内存缓存。
@@ -25,8 +26,8 @@
 
 开发阶段执行 `scripts/verify-workshop-full-preload.cjs`：9 项通过，包含桌面和 Pixel 7 模拟、3G、封面等待、点击过程中复用、后台/离线恢复、503 重试、直接进入工坊及视频编码回退。顺序测试阻塞动态卡片图片，确认全部主页图片优先；流式测试扣住专题音视频后 55% 的数据，确认请求先于详情页发起、其他资源照常完成，且点击后音视频已经播放。返回工坊再进入专题仍复用原来的元素，不重新启动媒体加载。
 
-当前公开数据：4 个已发布物品；两种设备均覆盖 6 个页面、26 项去重工坊媒体资源，其中 2 项为专题流式媒体。队列状态 `complete` 表示其余资源完成且流式预加载已启动，不表示音视频已下载到文件末尾。已验证详情图片/视频和 GLB 使用 Blob URL，专题音视频复用原生元素。移动端用例模拟目录和 HTML 的 CDN 地址改写，验证改写后仍命中共享资源。
+当前公开数据：4 个已发布物品；两种设备均覆盖 6 个页面、26 项去重工坊媒体资源，其中 2 项为专题流式媒体。队列状态 `complete` 表示其余资源完成且流式预加载已启动，不表示音视频已下载到文件末尾。已验证详情图片/视频和 GLB 使用 Blob URL，专题音视频复用原生元素。移动端用例模拟 CDN 部署，响应 CDN 请求并验证工坊媒体不请求主站；相对路径、主站和 CDN 地址命中同一 Blob，后续导航不重复请求 CDN 媒体。
 
-证据：`assets/ts/page-preload.ts`、`assets/ts/workshop-preload-all.ts`、`assets/ts/workshop-resources.ts`、`scripts/verify-workshop-full-preload.cjs`；本地执行日志 `.local/workshop-full-preload/results.txt`。
+证据：`assets/ts/page-preload.ts`、`assets/ts/workshop-preload-all.ts`、`assets/ts/workshop-resources.ts`、`scripts/verify-workshop-full-preload.cjs`；本地执行日志 `.local/cloudflare-fix/preload-tests.log`。
 
 测试使用本地 Hugo 构建与 Chrome 设备模拟，不等同于真机 Safari 或生产 CDN 验证。历史的 `verify-mobile-preload.cjs` 与部分旧专题测试仍描述旧的分阶段/弱网策略，当前预加载验收入口为上述新脚本。
