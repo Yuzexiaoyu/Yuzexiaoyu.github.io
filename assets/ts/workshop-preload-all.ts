@@ -2,6 +2,7 @@ import {catalogEntries, workshopPreloadCatalog} from './workshop-public';
 import {productVideoSource} from './workshop-preload';
 import {warmResourceWithFallback, reserveResource, originalResource} from './workshop-resources';
 import {canPreload} from './preload-policy';
+import {startStream} from './workshop-streaming';
 
 const w = window as any;
 let pending: Promise<void> | undefined;
@@ -26,14 +27,14 @@ export function preloadEntireWorkshop(source: string): Promise<void> {
   if (pending) return pending;
   w.__workshopScope.priority = true;
   w.__workshopScope.catalogImagesReady = false;
-  w.__workshopScope.topicMediaReady = false;
+  w.__workshopScope.topicMediaStarted = false;
   pending = (async () => {
     const catalog = await workshopPreloadCatalog(source);
     const tasks: (() => Promise<unknown>)[] = [];
     const components: (() => Promise<unknown>)[] = [];
     const urls = new Set<string>();
     const catalogImages = new Set<string>();
-    const topicMedia = new Set<string>();
+    const topicMedia = new Map<string, 'video' | 'audio'>();
     const topicPages: Set<string> = w.__workshopScope.topicPages = new Set<string>();
     const fallbacks = new Map<string, string>();
     const pages = new Set<string>(['/prints/']);
@@ -50,10 +51,11 @@ export function preloadEntireWorkshop(source: string): Promise<void> {
       pages.add(path);
       topicPages.add(path);
     };
-    const addTopicMedia = (url?: string | null) => {
+    const addTopicMedia = (url: string | null | undefined, kind: 'video' | 'audio') => {
       if (!url) return;
-      add(url);
-      topicMedia.add(originalResource(url));
+      const key = originalResource(url);
+      urls.add(key);
+      topicMedia.set(key, kind);
     };
     for (const entry of catalog.entries.filter(entry => entry.status === 'published')) {
       pages.add(`/prints/detail/?id=${encodeURIComponent(entry.id!)}`);
@@ -93,9 +95,9 @@ export function preloadEntireWorkshop(source: string): Promise<void> {
         root.querySelectorAll('template').forEach(template => {
           template.content.querySelectorAll('img[src]').forEach(image => add(image.getAttribute('src')));
         });
-        root.querySelectorAll('audio[src]').forEach(audio => addTopicMedia(audio.getAttribute('src')));
+        root.querySelectorAll('audio[src]').forEach(audio => addTopicMedia(audio.getAttribute('src'), 'audio'));
         const topicSource = w.WorkshopTopic?.preloadSource?.(root);
-        addTopicMedia(topicSource);
+        addTopicMedia(topicSource, 'video');
         const module = parsed.querySelector<HTMLTemplateElement>('[data-expedition-imprint]')?.dataset.expeditionImprint;
         if (module) components.push(() => import(module));
         parsed.querySelectorAll<HTMLLinkElement>('link[rel="stylesheet"]').forEach(link => {
@@ -130,9 +132,9 @@ export function preloadEntireWorkshop(source: string): Promise<void> {
     // Read topic media addresses, but defer its images and components to the last phase.
     for (const path of topicPages) enqueuePage(path);
     await Promise.all(Array.from({length: 6}, run));
-    for (const url of topicMedia) tasks.push(() => warmResourceWithFallback(url));
+    for (const [url, kind] of topicMedia) tasks.push(() => startStream(url, kind));
     await Promise.all(Array.from({length: 6}, run));
-    w.__workshopScope.topicMediaReady = true;
+    w.__workshopScope.topicMediaStarted = true;
     for (const path of pages) if (path !== '/prints/' && !topicPages.has(path)) enqueuePage(path);
     await Promise.all(Array.from({length: 6}, run));
     for (const url of urls) if (!catalogImages.has(url) && !topicMedia.has(url)) tasks.push(() => warmResourceWithFallback(url, fallbacks.get(url)));
@@ -140,7 +142,7 @@ export function preloadEntireWorkshop(source: string): Promise<void> {
     if (catalog.entries.some(entry => entry.model)) tasks.push(() => w.WorkshopApp.loadViewer());
     await Promise.all(Array.from({length: 6}, run));
     complete = failures === 0;
-    w.__workshopPreloadStatus = {complete, failures, resources: urls.size, pages: pages.size};
+    w.__workshopPreloadStatus = {complete, failures, resources: urls.size, pages: pages.size, streaming: topicMedia.size};
   })().finally(() => {
     pending = undefined;
     w.__workshopScope.priority = false;

@@ -1,6 +1,6 @@
 **当前预加载顺序｜2026-12-06**
 
-[已核实] 网站主页封面 → 工坊主页全部图片 → 工坊专题视频和音频 → 工坊其余内容 → 网站其他内容。[E1、E2]
+[已核实] 网站主页封面 → 工坊主页全部图片 → 优先启动工坊专题视频和音频 → 并行加载工坊其余内容 → 网站其他内容。[E1、E2]
 
 ```mermaid
 sequenceDiagram
@@ -23,11 +23,11 @@ sequenceDiagram
     Note over W,N: 全部图片完成或重试失败后，才继续
     W->>N: 读取专题 HTML 中的媒体地址
     N-->>C: 写入 Swup 缓存
-    loop 第二批：专题视频和音频
-        W->>N: 下载设备选定的视频版本及音频
-        N-->>C: 保存共享媒体
+    loop 优先启动专题视频和音频
+        W->>N: 原生流式请求，选择设备支持的视频版本
+        W->>C: 保留播放元素及缓冲数据
     end
-    Note over W,N: 视频与音频全部完成或重试失败后，才继续
+    Note over W,N: 请求启动即可继续，不等音视频下载完成
     W->>N: 全部详情 HTML
     N-->>C: 写入 Swup 缓存
     loop 其余工坊资源；最多 6 个任务；可见且在线
@@ -36,7 +36,7 @@ sequenceDiagram
     end
     opt 用户在预热途中或完成后点击
         U->>C: 打开工坊链接
-        C-->>U: 复用 HTML 与已下载媒体；未完成则等待同一请求
+        C-->>U: 复用 HTML、图片及模型；专题媒体接续同一播放元素，边下边播
     end
     W-->>H: 本轮完成
     H->>O: 文章、菜单、书架、博客音频依次入队
@@ -44,11 +44,12 @@ sequenceDiagram
 
 [已核实] 3G 允许预热；同一视频只选设备会播放的版本。后台、离线暂停新任务，导航保留共享资源。[E1、E2、E3]
 
-[已核实] 9 项本地浏览器检查通过；覆盖主页图片优先、专题视频和音频第二批、直接进入工坊及等待途中实际点击；当前桌面和移动端均覆盖 6 个页面、26 项去重工坊媒体资源，点击未重复下载已预热的工坊内容；移动端用例还覆盖 CDN 地址改写后的缓存复用。[E4]
+[已核实] 9 项本地浏览器检查通过；覆盖主页图片优先、专题音视频优先发起、下载未结束时继续加载其余资源并播放、返回后复用原播放元素；桌面和移动端均覆盖 6 个页面、26 项去重工坊媒体资源（含 2 项流式媒体）；移动端用例还覆盖 CDN 地址改写后的缓存复用。[E4]
 
 - E1：[首页调度](/D:/Yuzexiaoyu.space/assets/ts/page-preload.ts)
 - E2：[工坊全量队列](/D:/Yuzexiaoyu.space/assets/ts/workshop-preload-all.ts)
 - E3：[共享资源缓存](/D:/Yuzexiaoyu.space/assets/ts/workshop-resources.ts)
+- 流式复用：[原生媒体缓存](/D:/Yuzexiaoyu.space/assets/ts/workshop-streaming.ts)
 - E4：[专项检查](/D:/Yuzexiaoyu.space/scripts/verify-workshop-full-preload.cjs)、[执行日志](/D:/Yuzexiaoyu.space/.local/workshop-full-preload/results.txt)
 
 [未验证] 真机 Safari 与生产 CDN；部署后按项目约定不做人工作业核验。

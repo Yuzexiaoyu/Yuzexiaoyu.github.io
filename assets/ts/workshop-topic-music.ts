@@ -1,29 +1,23 @@
-import {resourceSource, clearResource, bindResources, pendingResource, readyResource, setResource} from './workshop-resources';
+import {resourceSource, bindResources} from './workshop-resources';
+import {reuseStream, releaseStream} from './workshop-streaming';
 type SitePlayer = {
   audio: HTMLAudioElement;
   pause(): void;
   play(): void;
 };
 
-let primedMusic: HTMLAudioElement | undefined;
-
 export function primeTopicMusic(root: HTMLElement, signal: AbortSignal) {
   root.addEventListener('click', event => {
     if (!event.isTrusted || event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
     const card = event.target instanceof Element ? event.target.closest('.wk-topic-card') : null;
-    const music = card?.querySelector<HTMLAudioElement>('[data-topic-music]');
-    if (!music) return;
+    const track = card?.querySelector<HTMLAudioElement>('[data-topic-music]');
+    if (!track) return;
     bindResources(card!, true);
-    const source = resourceSource(music);
-    if (source && pendingResource(source)) {
-      // Direct visits retain the static src even after the shared preload finishes.
-      // Replace it before play(), which would otherwise start a second network request.
-      clearResource(music);
-      setResource(music, source);
-    }
+    const source = resourceSource(track);
+    if (!source) return;
+    const music = reuseStream(track, source);
 
     // WebKit grants playback to the element used in the click handler. Reuse it after Swup replaces the page.
-    primedMusic = music;
     void music.play().catch(() => {});
     music.pause();
   }, {signal});
@@ -33,9 +27,9 @@ export function bindTopicMusic(root: HTMLElement, signal: AbortSignal) {
   const track = root.querySelector<HTMLAudioElement>('[data-topic-music]');
   if (!track) return;
   bindResources(root);
-  const music = primedMusic && resourceSource(primedMusic) === resourceSource(track) ? primedMusic : track;
-  primedMusic = undefined;
-  if (music !== track) track.replaceWith(music);
+  const source = resourceSource(track);
+  if (!source) return;
+  const music = reuseStream(track, source);
 
   const playButton = root.querySelector<HTMLButtonElement>('[data-topic-music-play]');
   const sitePlayer = (window as Window & {aplayerInstance?: SitePlayer}).aplayerInstance;
@@ -60,9 +54,7 @@ export function bindTopicMusic(root: HTMLElement, signal: AbortSignal) {
     if (event.persisted && resumeOnReturn) play();
   }, {signal});
   signal.addEventListener('abort', () => {
-    music.pause();
-    clearResource(music);
-    music.load();
+    releaseStream(music);
     previousPlayer?.play();
   }, {once: true});
 
@@ -70,9 +62,6 @@ export function bindTopicMusic(root: HTMLElement, signal: AbortSignal) {
   return () => {
     if (started) return;
     started = true;
-    const source = resourceSource(music);
-    if (source && pendingResource(source)) {
-      void readyResource(source).then(url => { if (!signal.aborted) { setResource(music, url); play(); } });
-    } else play();
+    play();
   };
 }

@@ -1,22 +1,17 @@
 import {bindTopicMusic, primeTopicMusic} from './workshop-topic-music';
-import {canPreload, cancelPreloadOnPause} from './preload-policy';
-import {setResource, clearResource, resourceSource, originalResource, readyResource, bindResources} from './workshop-resources';
+import {canPreload} from './preload-policy';
+import {setResource, clearResource, bindResources} from './workshop-resources';
+import {startStream, reuseStream, releaseStream, setStreamSource} from './workshop-streaming';
 
 let mounted: HTMLElement | null = null;
 let controller: AbortController | undefined;
 type Topic = {url: URL; sources: HTMLTemplateElement};
 let catalog: {root: HTMLElement; topic: Topic | undefined; events: AbortController} | undefined;
-let warmed: {path: string; video: HTMLVideoElement; navigating: boolean} | undefined;
 
 function releaseVideo(video: HTMLVideoElement) {
+  if (releaseStream(video)) return;
   clearResource(video);
   video.load();
-}
-
-function discardWarmVideo() {
-  const video = warmed?.video;
-  warmed = undefined;
-  if (video) releaseVideo(video);
 }
 
 function portraitQuery(template: HTMLTemplateElement) {
@@ -34,25 +29,12 @@ function findTopic(root: ParentNode): Topic | undefined {
   if (sources?.dataset.topicPath) return {sources, url: new URL(sources.dataset.topicPath, document.baseURI)};
 }
 
-function warmVideo(topic: Topic, preload: 'metadata' | 'auto') {
-  const current = warmed?.path === topic.url.pathname ? warmed.video : undefined;
-  const video = current || document.createElement('video');
+function warmVideo(topic: Topic) {
+  const video = document.createElement('video');
   const mobile = document.documentElement.dataset.ui === 'mobile';
   const [source] = selectCandidates(topic.sources, video, mobile && portraitQuery(topic.sources).matches);
   if (!source) return;
-  if (current && resourceSource(current) === originalResource(source)) {
-    if (preload === 'auto') current.preload = 'auto';
-    return;
-  }
-  discardWarmVideo();
-  video.muted = true;
-  video.playsInline = true;
-  video.preload = preload;
-  warmed = {path: topic.url.pathname, video, navigating: false};
-  video.addEventListener('error', () => {
-    if (warmed?.video === video) warmed = undefined;
-  }, {once:true});
-  setResource(video, source);
+  void startStream(source, 'video');
 }
 
 function warmTopicPage(topic: Topic) {
@@ -77,14 +59,14 @@ function prepareCatalog(root: HTMLElement) {
   const onIntent = () => {
     if (!canPreload() || !(window as any).__workshopScope.catalogImagesReady) return;
     warmTopicPage(topic);
-    warmVideo(topic, 'auto');
+    warmVideo(topic);
   };
   for (const event of ['pointerenter', 'focusin', 'touchstart']) {
     card.addEventListener(event, onIntent, {signal, passive: true});
   }
   card.addEventListener('click', event => {
     if (!event.defaultPrevented && event.button === 0 && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey) {
-      warmVideo(topic, 'auto');
+      warmVideo(topic);
     }
   }, {signal});
 }
@@ -97,17 +79,13 @@ function destroy(nextUrl?: string) {
   if (catalog) {
     catalog.events.abort();
     // An explicit navigation starts the media alongside HTML even on a slow connection.
-    if (catalog.topic && catalog.topic.url.pathname === nextPath) warmVideo(catalog.topic, 'auto');
+    if (catalog.topic && catalog.topic.url.pathname === nextPath) warmVideo(catalog.topic);
     catalog = undefined;
   }
-  if (warmed && warmed.path === nextPath) warmed.navigating = true;
-  else if (nextPath !== '/prints/') discardWarmVideo();
 }
 
 function mount(root: HTMLElement) {
   if (mounted === root) return;
-  const preloaded = warmed?.video;
-  warmed = undefined;
   destroy();
   mounted = root;
   controller = new AbortController();
@@ -124,7 +102,6 @@ function mount(root: HTMLElement) {
   let video = root.querySelector<HTMLVideoElement>('[data-topic-video]')!;
   const template = root.querySelector<HTMLTemplateElement>('[data-topic-video-sources]');
   if (!video || !template) {
-    if (preloaded) releaseVideo(preloaded);
     startMusic?.();
     return;
   }
@@ -138,14 +115,7 @@ function mount(root: HTMLElement) {
     root.querySelector<HTMLTemplateElement>('[data-topic-portrait-poster]')?.content.querySelector('img')?.getAttribute('src');
   const playButton = root.querySelector<HTMLButtonElement>('[data-topic-video-play]');
   let candidates = selectCandidates(template, video, mobile && portrait.matches);
-  if (preloaded) {
-    if (!preloaded.error && resourceSource(preloaded) === originalResource(candidates[0])) {
-      // Keep the in-flight request and buffered bytes owned by this media element.
-      for (const attribute of video.attributes) preloaded.setAttribute(attribute.name, attribute.value);
-      video.replaceWith(preloaded);
-      video = preloaded;
-    } else releaseVideo(preloaded);
-  }
+  if (candidates[0]) video = reuseStream(video, candidates[0]);
   let index = 0;
 
   function offerPlayback() {
@@ -168,11 +138,8 @@ function mount(root: HTMLElement) {
     if (index >= candidates.length) { offerPlayback(); return; }
     if (playButton) playButton.hidden = true;
     const selected = candidates[index];
-    void readyResource(selected).then(source => {
-      if (signal.aborted || candidates[index] !== selected) return;
-      if (video.src !== source || video.error) setResource(video, source);
-      play();
-    });
+    if (video.src !== selected || video.error) setStreamSource(video, selected);
+    play();
   }
 
   function selectSources() {
@@ -209,10 +176,6 @@ function mount(root: HTMLElement) {
   signal.addEventListener('abort', () => releaseVideo(video), {once:true});
   selectSources();
 }
-
-cancelPreloadOnPause(() => {
-  if (warmed && !warmed.navigating) discardWarmVideo();
-});
 
 (window as any).WorkshopTopic = {mount, destroy, prepareCatalog,
   preloadSource(root: ParentNode) {

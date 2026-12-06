@@ -10,6 +10,7 @@ import {preloadEntireWorkshop} from './workshop-preload-all';
 import {bindResources, resourceAttribute, originalResource, readyResource, setResource, clearResource, resourceSource} from './workshop-resources';
 import {bindWorkshopContact} from './workshop-contact';
 import {bindWorkshopCart} from './workshop-cart';
+import {releaseStream} from './workshop-streaming';
 
 const w = window as any;
 type AddToCart = ReturnType<typeof bindWorkshopCart>;
@@ -603,7 +604,7 @@ async function detail(root: HTMLElement, signal: AbortSignal, addToCart: AddToCa
   }
 }
 
-function destroy(){controller?.abort();cleanup?.();cleanup=null;currentRoot?.querySelectorAll<HTMLVideoElement>('video').forEach(v=>{v.pause();clearResource(v);});currentRoot?.querySelectorAll<any>('model-viewer').forEach(v=>{v.pause?.();v.removeAttribute('src');v.remove();});currentRoot?.querySelectorAll<HTMLDialogElement>('dialog[open]').forEach(d=>d.close());controller=null;currentRoot=null;}
+function destroy(){controller?.abort();cleanup?.();cleanup=null;currentRoot?.querySelectorAll<HTMLVideoElement>('video').forEach(v=>{v.pause();if(!releaseStream(v))clearResource(v);});currentRoot?.querySelectorAll<any>('model-viewer').forEach(v=>{v.pause?.();v.removeAttribute('src');v.remove();});currentRoot?.querySelectorAll<HTMLDialogElement>('dialog[open]').forEach(d=>d.close());controller=null;currentRoot=null;}
 function init() {
   const root = document.querySelector<HTMLElement>('[data-workshop]');
   if (root === currentRoot) return;
