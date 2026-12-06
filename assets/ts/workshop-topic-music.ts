@@ -14,6 +14,13 @@ export function primeTopicMusic(root: HTMLElement, signal: AbortSignal) {
     const music = card?.querySelector<HTMLAudioElement>('[data-topic-music]');
     if (!music) return;
     bindResources(card!, true);
+    const source = resourceSource(music);
+    if (source && pendingResource(source)) {
+      // Direct visits retain the static src even after the shared preload finishes.
+      // Replace it before play(), which would otherwise start a second network request.
+      clearResource(music);
+      setResource(music, source);
+    }
 
     // WebKit grants playback to the element used in the click handler. Reuse it after Swup replaces the page.
     primedMusic = music;

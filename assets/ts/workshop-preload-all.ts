@@ -26,11 +26,15 @@ export function preloadEntireWorkshop(source: string): Promise<void> {
   if (pending) return pending;
   w.__workshopScope.priority = true;
   w.__workshopScope.catalogImagesReady = false;
+  w.__workshopScope.topicMediaReady = false;
   pending = (async () => {
     const catalog = await workshopPreloadCatalog(source);
     const tasks: (() => Promise<unknown>)[] = [];
+    const components: (() => Promise<unknown>)[] = [];
     const urls = new Set<string>();
     const catalogImages = new Set<string>();
+    const topicMedia = new Set<string>();
+    const topicPages: Set<string> = w.__workshopScope.topicPages = new Set<string>();
     const fallbacks = new Map<string, string>();
     const pages = new Set<string>(['/prints/']);
     const video = document.createElement('video');
@@ -42,9 +46,18 @@ export function preloadEntireWorkshop(source: string): Promise<void> {
       reserveResource(key);
       if (fallback && originalResource(fallback) !== key) fallbacks.set(key, fallback);
     };
+    const addTopic = (path: string) => {
+      pages.add(path);
+      topicPages.add(path);
+    };
+    const addTopicMedia = (url?: string | null) => {
+      if (!url) return;
+      add(url);
+      topicMedia.add(originalResource(url));
+    };
     for (const entry of catalog.entries.filter(entry => entry.status === 'published')) {
       pages.add(`/prints/detail/?id=${encodeURIComponent(entry.id!)}`);
-      if (entry.topic) pages.add(`/prints/${encodeURIComponent(entry.topic)}/`);
+      if (entry.topic) addTopic(`/prints/${encodeURIComponent(entry.topic)}/`);
       entry.images.forEach(asset => add(asset.url));
       entry.videos?.forEach(asset => add(productVideoSource(video, asset).url, asset.url));
       add(entry.model?.brotli_url?.startsWith('https:') ? entry.model.brotli_url : entry.model?.url, entry.model?.url);
@@ -60,6 +73,10 @@ export function preloadEntireWorkshop(source: string): Promise<void> {
         const root = parsed.querySelector('[data-workshop]');
         if (!root) { swup.cache.delete(path); throw new Error('Invalid workshop page'); }
         if (path === '/prints/') {
+          root.querySelectorAll<HTMLAnchorElement>('a[data-catalog-topic]').forEach(link => {
+            const url = new URL(link.getAttribute('href')!, location.origin);
+            if (w.__workshopScope.isWorkshop(url.href)) addTopic(url.pathname);
+          });
           const prioritizeImage = (url?: string | null) => {
             if (!url) return;
             add(url);
@@ -76,13 +93,13 @@ export function preloadEntireWorkshop(source: string): Promise<void> {
         root.querySelectorAll('template').forEach(template => {
           template.content.querySelectorAll('img[src]').forEach(image => add(image.getAttribute('src')));
         });
-        root.querySelectorAll('audio[src]').forEach(audio => add(audio.getAttribute('src')));
+        root.querySelectorAll('audio[src]').forEach(audio => addTopicMedia(audio.getAttribute('src')));
         const topicSource = w.WorkshopTopic?.preloadSource?.(root);
-        add(topicSource);
+        addTopicMedia(topicSource);
         const module = parsed.querySelector<HTMLTemplateElement>('[data-expedition-imprint]')?.dataset.expeditionImprint;
-        if (module) tasks.push(() => import(module));
+        if (module) components.push(() => import(module));
         parsed.querySelectorAll<HTMLLinkElement>('link[rel="stylesheet"]').forEach(link => {
-          if (link.getAttribute('href')?.includes('expedition-imprint')) tasks.push(async () => {
+          if (link.getAttribute('href')?.includes('expedition-imprint')) components.push(async () => {
             const response = await fetch(link.getAttribute('href')!, {cache:'force-cache'});
             if (!response.ok) throw new Error('Workshop stylesheet failed');
             await response.arrayBuffer();
@@ -110,9 +127,16 @@ export function preloadEntireWorkshop(source: string): Promise<void> {
     for (const url of catalogImages) tasks.push(() => warmResourceWithFallback(url));
     await Promise.all(Array.from({length: 6}, run));
     w.__workshopScope.catalogImagesReady = true;
-    for (const path of pages) if (path !== '/prints/') enqueuePage(path);
+    // Read topic media addresses, but defer its images and components to the last phase.
+    for (const path of topicPages) enqueuePage(path);
     await Promise.all(Array.from({length: 6}, run));
-    for (const url of urls) if (!catalogImages.has(url)) tasks.push(() => warmResourceWithFallback(url, fallbacks.get(url)));
+    for (const url of topicMedia) tasks.push(() => warmResourceWithFallback(url));
+    await Promise.all(Array.from({length: 6}, run));
+    w.__workshopScope.topicMediaReady = true;
+    for (const path of pages) if (path !== '/prints/' && !topicPages.has(path)) enqueuePage(path);
+    await Promise.all(Array.from({length: 6}, run));
+    for (const url of urls) if (!catalogImages.has(url) && !topicMedia.has(url)) tasks.push(() => warmResourceWithFallback(url, fallbacks.get(url)));
+    tasks.push(...components);
     if (catalog.entries.some(entry => entry.model)) tasks.push(() => w.WorkshopApp.loadViewer());
     await Promise.all(Array.from({length: 6}, run));
     complete = failures === 0;

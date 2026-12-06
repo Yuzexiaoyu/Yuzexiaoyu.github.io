@@ -33,9 +33,14 @@
     isWorkshop, setPage,
     priority: location.pathname === '/',
     catalogImagesReady: false,
+    topicMediaReady: false,
+    topicPages: new Set(),
     get blogSignal() { return blog.signal; },
     allows(href) {
-      if (isWorkshop(href)) return this.catalogImagesReady || new URL(href, location.href).pathname === '/prints/';
+      if (isWorkshop(href)) {
+        const path = new URL(href, location.href).pathname;
+        return this.topicMediaReady || path === '/prints/' || (this.catalogImagesReady && this.topicPages.has(path));
+      }
       return !blog.signal.aborted && !this.priority;
     }
   };

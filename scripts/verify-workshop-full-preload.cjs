@@ -184,6 +184,57 @@ for (const entryPath of ['/', '/prints/']) {
   });
 }
 
+for (const device of ['Desktop Chrome', 'Pixel 7']) {
+  test(device + ': topic video and audio both finish before other workshop content', {timeout:90000}, async () => {
+    const {context,page,errors,requests} = await makePage(device);
+    const topicVideo = /\/prints\/expedition-33\/scene-loop.*\.(mp4|webm)$/;
+    const topicAudio = '/prints/expedition-33/lumiere-aac-v3.m4a';
+    const held = new Map();
+    try {
+      await page.route('**/*', route => {
+        const url = new URL(route.request().url()).pathname;
+        if (topicVideo.test(url) || url === topicAudio) {held.set(url, route); return;}
+        return route.continue();
+      });
+      await Promise.all([
+        page.waitForRequest(request => topicVideo.test(new URL(request.url()).pathname)),
+        page.waitForRequest(request => new URL(request.url()).pathname === topicAudio),
+        page.goto(base+'/prints/', {waitUntil:'domcontentloaded'})
+      ]);
+      await page.locator('[data-workshop-item]').first().waitFor();
+      const covers = new Set(await page.locator('[data-catalog-grid] img').evaluateAll(images =>
+        images.map(image => new URL(image.getAttribute('data-resource-src') || image.src).pathname)));
+      const otherRequests = () => requests.filter(url =>
+        (/^\/workshop\/media\//.test(url) && !covers.has(url)) ||
+        url.startsWith('/prints/detail/') || /expedition-imprint|\/lib\/model-viewer\//.test(url) ||
+        /scene-loop.*poster\.webp$/.test(url));
+      await page.locator('[data-workshop-item]').first().focus();
+      await page.locator('[data-catalog-topic]').focus();
+      await page.waitForTimeout(250);
+      assert.deepEqual(otherRequests(), [], 'other content competed with topic media');
+      assert.equal(held.size, 2, 'only one selected video and one audio should download');
+      const videoPath = [...held.keys()].find(url => topicVideo.test(url));
+      const first = device === 'Desktop Chrome' ? videoPath : topicAudio;
+      const last = first === topicAudio ? videoPath : topicAudio;
+      await held.get(first).continue();
+      await page.waitForFunction(url => !!window.__workshopResources.get(url)?.url, base+first);
+      await page.waitForTimeout(200);
+      assert.equal(await page.evaluate(() => window.__workshopScope.topicMediaReady), false);
+      assert.deepEqual(otherRequests(), [], 'one finished track released the next phase too early');
+      await held.get(last).continue();
+      await page.waitForFunction(() => window.__workshopPreloadStatus?.complete, null, {timeout:60000});
+      assert.ok(requests.some(url => url.endsWith('.glb')));
+      await page.locator('[data-catalog-topic]').click();
+      await page.waitForFunction(() => document.querySelector('[data-topic-video]')?.readyState>=2);
+      assert.match(await page.locator('[data-topic-video]').getAttribute('src'), /^blob:/);
+      assert.match(await page.locator('[data-topic-music]').getAttribute('src'), /^blob:/);
+      assert.equal(requests.filter(url => url === videoPath).length, 1);
+      assert.equal(requests.filter(url => url === topicAudio).length, 1);
+      assert.deepEqual(errors, []);
+    } finally {await context.close();}
+  });
+}
+
 test('hidden and offline postpone work; resume retries a failed resource and releases blog work', {timeout:90000}, async () => {
   const {context,page,errors,requests} = await makePage('Desktop Chrome');
   let failures = 0;
