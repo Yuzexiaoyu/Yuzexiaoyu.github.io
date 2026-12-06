@@ -32,7 +32,11 @@
   window.__workshopScope = {
     isWorkshop, setPage,
     priority: location.pathname === '/',
+    catalogImagesReady: false,
     get blogSignal() { return blog.signal; },
-    allows(href) { return (!blog.signal.aborted && !this.priority) || isWorkshop(href); }
+    allows(href) {
+      if (isWorkshop(href)) return this.catalogImagesReady || new URL(href, location.href).pathname === '/prints/';
+      return !blog.signal.aborted && !this.priority;
+    }
   };
 })();

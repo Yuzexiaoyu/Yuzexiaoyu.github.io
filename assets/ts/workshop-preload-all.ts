@@ -1,4 +1,4 @@
-import {workshopPreloadCatalog} from './workshop-public';
+import {catalogEntries, workshopPreloadCatalog} from './workshop-public';
 import {productVideoSource} from './workshop-preload';
 import {warmResourceWithFallback, reserveResource, originalResource} from './workshop-resources';
 import {canPreload} from './preload-policy';
@@ -25,10 +25,12 @@ export function preloadEntireWorkshop(source: string): Promise<void> {
   if (complete) return Promise.resolve();
   if (pending) return pending;
   w.__workshopScope.priority = true;
+  w.__workshopScope.catalogImagesReady = false;
   pending = (async () => {
     const catalog = await workshopPreloadCatalog(source);
     const tasks: (() => Promise<unknown>)[] = [];
     const urls = new Set<string>();
+    const catalogImages = new Set<string>();
     const fallbacks = new Map<string, string>();
     const pages = new Set<string>(['/prints/']);
     const video = document.createElement('video');
@@ -49,13 +51,27 @@ export function preloadEntireWorkshop(source: string): Promise<void> {
     }
     add(catalog.settings.qq_image?.url);
     const swup = w.swup;
-    if (swup?.preload) {
-      for (const path of pages) tasks.push(async () => {
+    const enqueuePage = (path: string) => {
+      if (!swup?.preload) return;
+      tasks.push(async () => {
         const page = await swup.preload(path);
         if (!page?.html) throw new Error(`Workshop page failed: ${path}`);
         const parsed = new DOMParser().parseFromString(page.html, 'text/html');
         const root = parsed.querySelector('[data-workshop]');
         if (!root) { swup.cache.delete(path); throw new Error('Invalid workshop page'); }
+        if (path === '/prints/') {
+          const prioritizeImage = (url?: string | null) => {
+            if (!url) return;
+            add(url);
+            catalogImages.add(originalResource(url));
+          };
+          // Templates hold topic/detail media, not images displayed on the catalog.
+          root.querySelectorAll('img[src]').forEach(image => prioritizeImage(image.getAttribute('src')));
+          const hidden = root.getAttribute('data-catalog-hidden')?.split(' ') ?? [];
+          for (const entry of catalogEntries(catalog.entries.filter(entry => entry.status === 'published'), hidden)) {
+            prioritizeImage(entry.images[0]?.url);
+          }
+        }
         root.querySelectorAll('img[src]').forEach(image => add(image.getAttribute('src')));
         root.querySelectorAll('template').forEach(template => {
           template.content.querySelectorAll('img[src]').forEach(image => add(image.getAttribute('src')));
@@ -73,7 +89,7 @@ export function preloadEntireWorkshop(source: string): Promise<void> {
           });
         });
       });
-    }
+    };
     let failures = 0;
     const run = async () => {
       while (tasks.length) {
@@ -88,8 +104,15 @@ export function preloadEntireWorkshop(source: string): Promise<void> {
         }
       }
     };
+    // Finish every catalog image before any speculative detail, topic or large media.
+    enqueuePage('/prints/');
     await Promise.all(Array.from({length: 6}, run));
-    for (const url of urls) tasks.push(() => warmResourceWithFallback(url, fallbacks.get(url)));
+    for (const url of catalogImages) tasks.push(() => warmResourceWithFallback(url));
+    await Promise.all(Array.from({length: 6}, run));
+    w.__workshopScope.catalogImagesReady = true;
+    for (const path of pages) if (path !== '/prints/') enqueuePage(path);
+    await Promise.all(Array.from({length: 6}, run));
+    for (const url of urls) if (!catalogImages.has(url)) tasks.push(() => warmResourceWithFallback(url, fallbacks.get(url)));
     if (catalog.entries.some(entry => entry.model)) tasks.push(() => w.WorkshopApp.loadViewer());
     await Promise.all(Array.from({length: 6}, run));
     complete = failures === 0;

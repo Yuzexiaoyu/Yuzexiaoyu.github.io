@@ -5,21 +5,8 @@ import {setResource, clearResource, resourceSource, originalResource, readyResou
 let mounted: HTMLElement | null = null;
 let controller: AbortController | undefined;
 type Topic = {url: URL; sources: HTMLTemplateElement};
-type CoverUrls = (string | null | undefined)[];
-let catalog: {root: HTMLElement; topic: Topic | undefined; events: AbortController; itemCovers: CoverUrls} | undefined;
+let catalog: {root: HTMLElement; topic: Topic | undefined; events: AbortController} | undefined;
 let warmed: {path: string; video: HTMLVideoElement; navigating: boolean} | undefined;
-const covers = new Map<string, HTMLImageElement>();
-
-function preloadItemCovers(urls: CoverUrls) {
-  for (const url of urls) {
-    if (!url || covers.has(url)) continue;
-    const image = new Image();
-    image.fetchPriority = 'low';
-    image.onerror = () => covers.delete(url);
-    covers.set(url, image);
-    setResource(image, url);
-  }
-}
 
 function releaseVideo(video: HTMLVideoElement) {
   clearResource(video);
@@ -77,51 +64,18 @@ function warmTopicPage(topic: Topic) {
   }).catch(() => {});
 }
 
-function preloadHomePage() {
-  const topic = findTopic(document);
-  if (topic && canPreload()) warmTopicPage(topic);
-}
-
-function preloadHomeVideo() {
-  const topic = findTopic(document);
-  // Let the browser buffer metadata on the homepage, upgrading on workshop entry.
-  if (topic && canPreload()) warmVideo(topic, 'metadata');
-}
-
 function prepareCatalog(root: HTMLElement) {
   if (catalog?.root === root) return;
   const topic = findTopic(root);
   const events = new AbortController();
   const {signal} = events;
-  const sources = root.querySelector<HTMLTemplateElement>('[data-topic-item-covers]');
-  const view = catalog = {root, topic, events, itemCovers: Array.from(sources?.content.querySelectorAll('img') ?? [], image => image.src)};
+  catalog = {root, topic, events};
   primeTopicMusic(root, signal);
   const card = root.querySelector<HTMLAnchorElement>('[data-catalog-topic]');
-  const poster = card?.querySelector('img');
-  const entries = root.querySelector<HTMLElement>('[data-catalog-entries]');
-  if (!topic || !card || !poster || !entries) return;
-
-  // The local catalog adds its first card after the API responds.
-  let first: HTMLImageElement | null | undefined;
-  const waitForCovers = () => {
-    const image = entries.querySelector<HTMLImageElement>('.wk-card img');
-    if (image === first || (!image && entries.querySelector('[data-catalog-status]'))) return;
-    first = image;
-    const firstCovers = image ? [image, poster] : [poster];
-    void Promise.allSettled(firstCovers.map(cover => cover.decode())).then(results => {
-      if (signal.aborted || !root.isConnected || image !== first || (image && !root.contains(image))) return;
-      observer.disconnect();
-      preloadItemCovers(view.itemCovers);
-      if (image && results.every(result => result.status === 'fulfilled') && canPreload()) warmVideo(topic, 'metadata');
-    });
-  };
-  const observer = new MutationObserver(waitForCovers);
-  observer.observe(entries, {childList: true, subtree: true});
-  signal.addEventListener('abort', () => observer.disconnect(), {once: true});
-  waitForCovers();
+  if (!topic || !card) return;
 
   const onIntent = () => {
-    if (!canPreload()) return;
+    if (!canPreload() || !(window as any).__workshopScope.catalogImagesReady) return;
     warmTopicPage(topic);
     warmVideo(topic, 'auto');
   };
@@ -133,10 +87,6 @@ function prepareCatalog(root: HTMLElement) {
       warmVideo(topic, 'auto');
     }
   }, {signal});
-}
-
-function setCatalogItemCovers(root: HTMLElement, urls: CoverUrls) {
-  if (catalog?.root === root) catalog.itemCovers = urls;
 }
 
 function destroy(nextUrl?: string) {
@@ -264,7 +214,7 @@ cancelPreloadOnPause(() => {
   if (warmed && !warmed.navigating) discardWarmVideo();
 });
 
-(window as any).WorkshopTopic = {mount, destroy, prepareCatalog, setCatalogItemCovers, preloadHomePage, preloadHomeVideo,
+(window as any).WorkshopTopic = {mount, destroy, prepareCatalog,
   preloadSource(root: ParentNode) {
     const topic = findTopic(root);
     if (!topic) return;

@@ -33,7 +33,7 @@
     shouldPreload(href, options) {
       if (window.__workshopScope.isWorkshop(href)) {
         const url = requestKey(href);
-        return !document.hidden && navigator.onLine !== false &&
+        return window.__workshopScope.allows(href) && !document.hidden && navigator.onLine !== false &&
           !this.swup.cache.has(url) && !this.preloadPromises.has(url) &&
           !this.swup.shouldIgnoreVisit(href, options);
       }

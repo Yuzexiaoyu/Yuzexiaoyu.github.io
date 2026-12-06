@@ -97,9 +97,12 @@ export function resourceAttribute(url: string | null | undefined, attribute = 's
     : `data-workshop-${attribute}="${escape(url)}"`;
 }
 
-export function bindResources(root: ParentNode): void {
+export function bindResources(root: ParentNode, includeCatalogMedia = false): void {
   for (const attribute of ['src', 'poster']) {
     root.querySelectorAll(`[data-workshop-${attribute}]`).forEach(element => {
+      // A catalog's hidden music player must not start a queued download before its images.
+      if (!includeCatalogMedia && element instanceof HTMLMediaElement &&
+          element.closest('[data-workshop="catalog"]')) return;
       const url = element.getAttribute(`data-workshop-${attribute}`)!;
       element.removeAttribute(`data-workshop-${attribute}`);
       setResource(element, url, attribute);

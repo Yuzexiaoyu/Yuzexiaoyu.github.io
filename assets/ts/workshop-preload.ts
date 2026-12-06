@@ -148,6 +148,7 @@ export function preloadCatalogEntries(root: HTMLElement, entries: Entry[], signa
     const card = event.target instanceof Element ? event.target.closest<HTMLAnchorElement>('.wk-card') : null;
     const entry = card && items.get(card);
     if (!entry || !canPreload()) return;
+    if (event.type !== 'click' && !(window as any).__workshopScope.catalogImagesReady) return;
     if (event.type === 'click' && event instanceof MouseEvent && !event.defaultPrevented &&
         event.button === 0 && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey) {
       warmVideo(entry);
@@ -157,24 +158,8 @@ export function preloadCatalogEntries(root: HTMLElement, entries: Entry[], signa
   for (const type of ['pointerover', 'focusin', 'touchstart', 'click']) {
     root.addEventListener(type, prioritize, {signal: pending.signal, passive: true});
   }
-  const run = async () => {
-    // Warm detail HTML after the list paints. Media starts on a card's click.
-    for (const card of cards.slice(0, 4)) {
-      if (pending.signal.aborted || !canPreload()) return;
-      await warmPage(card.href);
-    }
-  };
-  let idle: number | undefined;
-  let timer: number | undefined;
-  const frame = requestAnimationFrame(() => {
-    if (pending.signal.aborted) return;
-    if ('requestIdleCallback' in window) idle = window.requestIdleCallback(() => { void run(); }, {timeout: 600});
-    else timer = window.setTimeout(() => { void run(); }, 150);
-  });
+  // The full workshop queue owns background work after all catalog images finish.
   pending.signal.addEventListener('abort', () => {
-    cancelAnimationFrame(frame);
-    if (idle !== undefined) window.cancelIdleCallback(idle);
-    if (timer !== undefined) window.clearTimeout(timer);
     signal.removeEventListener('abort', stop);
   }, {once: true});
   return stop;

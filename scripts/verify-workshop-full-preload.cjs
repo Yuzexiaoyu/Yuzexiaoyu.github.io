@@ -136,6 +136,54 @@ test('cover completion gates workshop; a click shares a pending media request; o
   } finally {await context.close();}
 });
 
+for (const entryPath of ['/', '/prints/']) {
+  test(entryPath + ': every catalog card image finishes before detail, topic and media preloads', {timeout:90000}, async () => {
+    const {context,page,errors,requests} = await makePage('Desktop Chrome');
+    const visible = catalog.entries.filter(entry => entry.status==='published' && !entry.topic_only);
+    const covers = new Set(visible.map(entry => entry.images[0].url));
+    covers.add('/prints/expedition-33/key-art-cover.webp');
+    const heldPath = visible[1].images[0].url;
+    const held = [];
+    let released = false;
+    try {
+      // Reveal all cards, including those absent from the static first-card HTML.
+      await page.route('**/prints/', async route => {
+        const response = await route.fetch();
+        const body = (await response.text()).replace(/data-catalog-hidden="[^"]*"/, 'data-catalog-hidden=""');
+        await route.fulfill({response,body});
+      });
+      await page.route('**'+heldPath, route => {
+        if (released) return route.continue();
+        held.push(route);
+      });
+      await page.goto(base+entryPath, {waitUntil:'domcontentloaded'});
+      await page.waitForFunction(() => window.__workshopResources?.size>10);
+      await page.waitForTimeout(500);
+      assert.ok(held.length, 'an additional catalog cover must load in the first batch');
+      for (const cover of covers) assert.ok(requests.includes(cover), 'missing priority cover: '+cover);
+      if (entryPath === '/') await page.evaluate(() => window.swup.navigate('/prints/'));
+      await page.locator('[data-workshop-item]').first().waitFor();
+      await page.locator('[data-catalog-topic]').focus();
+      await page.waitForTimeout(300);
+      const early = requests.filter(url => /^\/workshop\/media\/|^\/prints\/(?:detail\/|expedition-33\/)/.test(url) && !covers.has(url));
+      assert.deepEqual(early, [], 'secondary content started before all catalog covers finished');
+      assert.equal(await page.evaluate(() => window.__workshopScope.catalogImagesReady), false);
+      if (entryPath === '/') {
+        // A deliberate visit still starts its own media while the background queue waits.
+        await page.locator('[data-catalog-topic]').click();
+        await page.waitForFunction(() => document.querySelector('[data-topic-video]')?.readyState>=2);
+        assert.equal(await page.evaluate(() => window.__workshopScope.catalogImagesReady), false);
+      }
+      released = true;
+      await Promise.all(held.map(route => route.continue()));
+      await page.waitForFunction(() => window.__workshopPreloadStatus?.complete, null, {timeout:60000});
+      assert.ok(requests.some(url => url.endsWith('.glb')));
+      assert.ok(requests.some(url => url.endsWith('lumiere-aac-v3.m4a')));
+      assert.deepEqual(errors, []);
+    } finally {await context.close();}
+  });
+}
+
 test('hidden and offline postpone work; resume retries a failed resource and releases blog work', {timeout:90000}, async () => {
   const {context,page,errors,requests} = await makePage('Desktop Chrome');
   let failures = 0;

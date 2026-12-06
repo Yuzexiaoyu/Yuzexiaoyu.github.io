@@ -109,10 +109,6 @@ async function catalog(root: HTMLElement, signal: AbortSignal) {
   try {
     const {entries} = await api<{entries: Entry[]}>('/api/catalog', signal);
     if (signal.aborted) return;
-    if (topicCard && root.dataset.workshopSource === 'local') {
-      const covers = topicEntries(entries, 'expedition-33').slice(0, 2).map(entry => entry.images[0]?.url);
-      w.WorkshopTopic?.setCatalogItemCovers(root, covers);
-    }
     const items = catalogEntries(entries, root.dataset.catalogHidden?.split(' ') ?? []);
     renderCards(list, items);
     if (!items.length && !topicCard) list.innerHTML = empty('新的创作，正在路上','<p>首批内容整理中，稍后再来看看。</p>');
