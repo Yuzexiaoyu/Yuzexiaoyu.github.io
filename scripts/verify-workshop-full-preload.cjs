@@ -336,6 +336,66 @@ for (const device of ['Desktop Chrome', 'Pixel 7']) {
   });
 }
 
+for (const device of ['Desktop Chrome', 'Pixel 7']) {
+  test(device + ': topic covers become visible when pending shared downloads finish after navigation', {timeout:30000}, async () => {
+    const {context,page,errors,requests} = await makePage(device);
+    const topicCovers = catalog.entries.filter(entry => entry.status === 'published' && entry.topic)
+      .map(entry => entry.images[0]?.url).filter(Boolean);
+    const held = [];
+    let released = false;
+    try {
+      await page.route('**/*', route => {
+        if (!released && topicCovers.includes(new URL(route.request().url()).pathname)) {
+          held.push(route);
+          return;
+        }
+        return route.continue();
+      });
+      await page.goto(base+'/prints/', {waitUntil:'domcontentloaded'});
+      await page.waitForFunction(() => window.__workshopScope.topicMediaStarted);
+      await page.locator('[data-catalog-topic]').click();
+      await page.locator('[data-topic-item][data-no-swup]').first().waitFor();
+      // Finish the page reveal while the shared covers are still downloading.
+      // Late load events must reveal their images without another navigation.
+      await page.waitForFunction(() => !window.WorkshopIntro.active());
+      const before = await page.locator('[data-topic-item] .wk-card-image > img').evaluateAll(images => images.map(img => ({
+        src:img.getAttribute('src'),complete:img.complete,width:img.naturalWidth,pending:img.dataset.workshopCoverPending,
+        unavailable:img.dataset.topicCover,opacity:getComputedStyle(img).opacity
+      })));
+      assert.ok(held.length, 'topic covers must still be downloading on entry');
+      assert.ok(before.length, 'topic must contain item covers');
+      for (const image of before) {
+        assert.equal(image.src,null,'pending shared cover must not have a source yet');
+        assert.equal(image.complete,true,'an image without a source reports complete');
+        assert.equal(image.width,0,'pending shared cover must not be decoded yet');
+        assert.equal(image.unavailable,undefined,'pending shared cover was mistaken for a failed image');
+        assert.equal(image.pending,'true','pending shared cover must wait for its load event');
+      }
+      released = true;
+      await Promise.all(held.map(route => route.continue()));
+      await page.waitForFunction(() => [...document.querySelectorAll('[data-topic-item] .wk-card-image > img')]
+        .every(img => img.complete && img.naturalWidth > 0));
+      await page.waitForFunction(() => !window.WorkshopIntro.active());
+      const after = await page.locator('[data-topic-item] .wk-card-image > img').evaluateAll(images => images.map(img => ({
+        src:img.getAttribute('src'),width:img.naturalWidth,pending:img.dataset.workshopCoverPending,
+        unavailable:img.dataset.topicCover,opacity:getComputedStyle(img).opacity
+      })));
+      console.log(JSON.stringify({device,case:'pending-topic-covers',before,after}));
+      if (process.env.WORKSHOP_SCREENSHOTS) {
+        fs.mkdirSync(process.env.WORKSHOP_SCREENSHOTS,{recursive:true});
+        await page.screenshot({path:path.join(process.env.WORKSHOP_SCREENSHOTS,device.replaceAll(' ','-')+'-topic-covers.png'),fullPage:true});
+      }
+      for (const image of after) {
+        assert.equal(image.unavailable,undefined,'decoded image retained the unavailable flag');
+        assert.equal(image.pending,undefined,'decoded image retained the pending flag');
+        assert.equal(Number(image.opacity),1,'downloaded topic cover stayed transparent');
+      }
+      for (const cover of topicCovers) assert.equal(requests.filter(url => url === cover).length,1,'navigation duplicated a shared cover request');
+      assert.deepEqual(errors,[]);
+    } finally {await context.close();}
+  });
+}
+
 test('hidden and offline postpone work; resume retries a failed resource and releases blog work', {timeout:90000}, async () => {
   const {context,page,errors,requests} = await makePage('Desktop Chrome');
   let failures = 0;

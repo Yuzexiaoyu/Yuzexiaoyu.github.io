@@ -1,7 +1,7 @@
 /** Reveal workshop modules as they arrive; never gate content behind the canvas. */
 (() => {
   const w = window as any;
-  const VERSION = 'module-reveal-16';
+  const VERSION = 'module-reveal-17';
   if (w.WorkshopIntro?.version === VERSION) return;
   w.WorkshopIntro?.cancel?.();
   const html = document.documentElement;
@@ -135,20 +135,27 @@
           delete cover.dataset.workshopCoverPending;
           if (topic) cover.dataset.topicCover = 'unavailable';
         };
-        if (cover.complete) {
-          if (!cover.naturalWidth) coverFailed();
-          return;
-        }
-        if (typeof cover.animate !== 'function') return;
-        cover.dataset.workshopCoverPending = 'true';
+        // Shared preloads temporarily leave src unset. Such an image reports
+        // complete=true too; keep listening until its real source arrives.
         cover.addEventListener('load', () => {
+          delete cover.dataset.topicCover;
+          delete cover.dataset.workshopCoverPending;
           const loadedAt = elapsedTime();
           if (!leadTopicCard && element === root && cover.isConnected && loadedAt >= cardAt) {
             show(cover, loadedAt, 260, 0);
           }
-          delete cover.dataset.workshopCoverPending;
         }, {once: true});
         cover.addEventListener('error', coverFailed, {once: true});
+        if (cover.complete && cover.naturalWidth) {
+          delete cover.dataset.topicCover;
+          delete cover.dataset.workshopCoverPending;
+          return;
+        }
+        if (cover.complete && cover.getAttribute('src')) {
+          coverFailed();
+          return;
+        }
+        if (typeof cover.animate === 'function') cover.dataset.workshopCoverPending = 'true';
       });
       return;
     }
