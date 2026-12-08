@@ -266,19 +266,45 @@ for (const entryPath of ['/', '/prints/']) {
 }
 
 for (const device of ['Desktop Chrome', 'Pixel 7']) {
-  test(device + ': topic streams start first, other work continues, and playback starts before EOF', {timeout:90000}, async () => {
+  test(device + ': topic streams start, topic covers finish, then details and remaining content load before stream EOF', {timeout:90000}, async () => {
     const {context,page,errors,requests} = await makePage(device);
     const topicVideo = /\/prints\/expedition-33\/scene-loop.*\.(mp4|webm)$/;
     const topicAudio = '/prints/expedition-33/lumiere-aac-v3.m4a';
+    const topicCovers = catalog.entries.filter(entry => entry.status === 'published' && entry.topic)
+      .map(entry => entry.images[0]?.url).filter(Boolean);
+    const heldPath = catalog.entries.find(entry => entry.status === 'published' && entry.topic_only).images[0].url;
+    const held = [];
+    let coversReleased = false;
     let release;
     streamBarrier = {promise:new Promise(resolve => {release=resolve;})};
     try {
+      await page.route('**'+heldPath, route => {
+        if (coversReleased) return route.continue();
+        held.push(route);
+      });
       await Promise.all([
         page.waitForRequest(request => topicVideo.test(new URL(request.url()).pathname)),
         page.waitForRequest(request => new URL(request.url()).pathname === topicAudio),
         page.goto(base+'/prints/', {waitUntil:'domcontentloaded'})
       ]);
+      await page.waitForFunction(() => window.__workshopScope.topicMediaStarted);
+      await page.waitForFunction(url => [...window.__workshopResources.keys()].some(key => key.endsWith(url)), heldPath);
+      await page.locator('[data-workshop-item]').first().focus();
+      // Neither automatic queueing nor focus-triggered prefetch may pass a held topic cover.
+      await page.waitForTimeout(300);
+      assert.ok(held.length, 'topic item cover was not requested');
+      assert.equal(await page.evaluate(() => window.__workshopScope.topicCoversReady), false);
+      assert.equal(await page.evaluate(() => window.__workshopScope.allows('/prints/detail/?id=example')), false);
+      assert.deepEqual(requests.filter(url => url.startsWith('/prints/detail/')), [], 'details raced topic covers');
+      const secondaryImages = new Set(catalog.entries.flatMap(entry => entry.images.slice(1).map(image => image.url)));
+      assert.deepEqual(requests.filter(url => secondaryImages.has(url) || url.endsWith('.glb')), [], 'remaining assets raced topic covers');
+      coversReleased = true;
+      await Promise.all(held.map(route => route.continue()));
       await page.waitForFunction(() => window.__workshopPreloadStatus?.complete, null, {timeout:15000});
+      assert.equal(await page.evaluate(() => window.__workshopScope.topicCoversReady), true);
+      for (const cover of topicCovers) {
+        assert.equal(requests.filter(url => url === cover).length, 1, 'topic cover fetched again in the remaining queue');
+      }
       const videoPath = requests.find(url => topicVideo.test(url));
       const firstDetail = requests.findIndex(url => url.startsWith('/prints/detail/'));
       assert.ok(firstDetail > requests.indexOf(videoPath));

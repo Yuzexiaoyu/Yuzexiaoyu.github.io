@@ -148,7 +148,7 @@ export function preloadCatalogEntries(root: HTMLElement, entries: Entry[], signa
     const card = event.target instanceof Element ? event.target.closest<HTMLAnchorElement>('.wk-card') : null;
     const entry = card && items.get(card);
     if (!entry || !canPreload()) return;
-    if (event.type !== 'click' && !(window as any).__workshopScope.topicMediaStarted) return;
+    if (event.type !== 'click' && !(window as any).__workshopScope.topicCoversReady) return;
     if (event.type === 'click' && event instanceof MouseEvent && !event.defaultPrevented &&
         event.button === 0 && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey) {
       warmVideo(entry);
@@ -158,7 +158,7 @@ export function preloadCatalogEntries(root: HTMLElement, entries: Entry[], signa
   for (const type of ['pointerover', 'focusin', 'touchstart', 'click']) {
     root.addEventListener(type, prioritize, {signal: pending.signal, passive: true});
   }
-  // The full workshop queue owns background work after catalog images and topic media.
+  // The full workshop queue owns background work after catalog images, streams and topic covers.
   pending.signal.addEventListener('abort', () => {
     signal.removeEventListener('abort', stop);
   }, {once: true});
