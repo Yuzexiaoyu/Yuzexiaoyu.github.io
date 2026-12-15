@@ -54,17 +54,14 @@ body.template-workshop {
     pointer-events: none;
   }
 
-  .wk-topic-wallpaper > :is(img, video),
-  .wk-topic-wallpaper > noscript > img {
+  .wk-topic-wallpaper > iframe {
+    position: absolute;
+    inset: 0;
     display: block;
     width: 100%;
     height: 100%;
-    object-fit: cover;
-    object-position: 62% 24%;
+    border: 0;
   }
-
-  .wk-topic-wallpaper video { position: absolute; inset: 0; opacity: 0; }
-  .wk-topic-wallpaper video.is-playing { opacity: 1; transition: opacity 3s ease-in-out; }
 
   .wk-topic-wallpaper::after {
     content: "";
@@ -222,33 +219,6 @@ body.template-workshop {
 }
 
 html:not([data-ui="mobile"]) body.template-workshop {
-  [data-topic="expedition-33"] .wk-topic-wallpaper {
-    // Keep the video opaque throughout playback; fade its cover on a separate layer.
-    > video { opacity: 1; transition: none; }
-
-    &::before, > [data-topic-poster], > noscript > img {
-      position: absolute;
-      inset: 0;
-      z-index: 1;
-    }
-    &:has(> [data-topic-poster][hidden])::before {
-      content: "";
-      background: var(--topic-bg);
-    }
-    > [data-topic-poster] { background-color: var(--topic-bg); }
-    &:has(> video.is-playing) {
-      &::before, > [data-topic-poster] {
-        opacity: 0;
-        animation: exp33-wallpaper-reveal 3s ease-in-out;
-      }
-    }
-    &::after { z-index: 2; }
-  }
-  @keyframes exp33-wallpaper-reveal {
-    from { opacity: 1; }
-    to { opacity: 0; }
-  }
-
   [data-topic="expedition-33"] :is([data-topic-back-workshop], [data-topic-music-play]) {
     color: #ecc790;
     &:hover, &:focus-visible { color: #fff1c6; }
@@ -265,6 +235,12 @@ html:not([data-ui="mobile"]) body.template-workshop {
   [data-topic="expedition-33"] .wk-topic-items {
     margin-top: 0;
     padding-top: 0;
+    .wk-grid { max-width: Clamp(250px, calc(50% - 12svh), 430px); }
+    @media (max-height: 540px) { .wk-grid { max-width: 250px; } }
+  }
+  @media (max-aspect-ratio: 1/1) {
+    [data-topic="expedition-33"] .wk-topic-scene { grid-template-rows: minmax(max-content, 45svh) 1fr; }
+    [data-topic="expedition-33"] .wk-topic-items .wk-grid { max-width: 430px; margin-inline: auto; }
   }
 
   .wk-topic:has(.wk-topic-detail[open]) .wk-topic-items { visibility: hidden; }
@@ -507,21 +483,17 @@ html[data-ui="mobile"] body.template-workshop:has(.wk-topic) {
   .wk-topic-items .wk-card-image { aspect-ratio: 1; }
 
   [data-topic="expedition-33"] .wk-topic-scene:has(> .wk-topic-items:not([hidden])) {
-    // The numerals end about 28.5% down the artwork. Account for the cover crop before placing the cards.
-    --exp33-wallpaper-height: calc(100lvh - var(--m-header-height, 60px));
-    --exp33-art-height: Max(var(--exp33-wallpaper-height), calc(100vw * 9 / 16));
-    --exp33-number-bottom: calc(var(--exp33-wallpaper-height) * .24 + var(--exp33-art-height) * .045);
-
-    > .wk-topic-inner { min-height: var(--exp33-number-bottom); }
+    // The painted 33 reaches about 42% of the height of the portrait crop.
+    > .wk-topic-inner { min-height: calc((100lvh - var(--m-header-height, 60px)) * .42); }
     > .wk-topic-items { margin-top: 0; padding-top: 16px; }
     [data-topic-grid] {
       grid-template-columns: repeat(2, minmax(0, 1fr));
       margin-inline: auto;
     }
-
-    @media (max-width: 80lvh) {
-      --exp33-art-height: Max(var(--exp33-wallpaper-height), calc(100vw * 16 / 9));
-      --exp33-number-bottom: calc(var(--exp33-wallpaper-height) / 2 - var(--exp33-art-height) * .215);
+    @media (min-aspect-ratio: 3/2) {
+      > .wk-topic-inner { min-height: 44px; }
+      > .wk-topic-items { padding-top: 8px; }
+      [data-topic-grid] { max-width: Min(34vw, 250px); margin-inline-start: 0; }
     }
   }
 
@@ -564,8 +536,6 @@ html[data-ui="mobile"] body.template-workshop:has(.wk-topic) {
   .wk-topic-inline .wk-stock-specs { order: 1; }
 
   @media (max-width: 80lvh) {
-    .wk-topic-wallpaper > :is(img, video),
-    .wk-topic-wallpaper > noscript > img { object-position: center; }
     .wk-topic-wallpaper::after {
       background: linear-gradient(0deg, #0b1014d9, transparent 45%),
         linear-gradient(180deg, #0b101489, transparent 92px);

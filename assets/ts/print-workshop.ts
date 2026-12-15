@@ -222,7 +222,7 @@ function bindTopicDetails(root: HTMLElement, grid: HTMLElement, items: Entry[], 
     if (active) return;
     if (!dialog) {
       listScrollTop = window.scrollY;
-      // Keep the same URL and video while giving browser Back and Forward an entry to visit.
+      // Keep the scene mounted while giving browser Back and Forward an entry to visit.
       history.pushState({...history.state, workshopTopicDetail: {id: entry.id, listScrollTop}}, '');
     }
     openDetail(card, entry);

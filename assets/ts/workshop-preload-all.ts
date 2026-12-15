@@ -1,6 +1,6 @@
 import {catalogEntries, workshopPreloadCatalog} from './workshop-public';
 import {productVideoSource} from './workshop-preload';
-import {warmResourceWithFallback, reserveResource, originalResource} from './workshop-resources';
+import {warmResource, warmResourceWithFallback, reserveResource, originalResource} from './workshop-resources';
 import {canPreload} from './preload-policy';
 import {startStream} from './workshop-streaming';
 
@@ -36,7 +36,8 @@ export function preloadEntireWorkshop(source: string): Promise<void> {
     const urls = new Set<string>();
     const catalogImages = new Set<string>();
     const topicCovers = new Set<string>();
-    const topicMedia = new Map<string, 'video' | 'audio'>();
+    const topicAudio = new Set<string>();
+    const backgrounds = new Set<string>();
     const topicPages: Set<string> = w.__workshopScope.topicPages = new Set<string>();
     const fallbacks = new Map<string, string>();
     const pages = new Set<string>(['/prints/']);
@@ -57,12 +58,6 @@ export function preloadEntireWorkshop(source: string): Promise<void> {
       if (!url) return;
       add(url);
       topicCovers.add(originalResource(url));
-    };
-    const addTopicMedia = (url: string | null | undefined, kind: 'video' | 'audio') => {
-      if (!url) return;
-      const key = originalResource(url);
-      urls.add(key);
-      topicMedia.set(key, kind);
     };
     for (const entry of catalog.entries.filter(entry => entry.status === 'published')) {
       pages.add(`/prints/detail/?id=${encodeURIComponent(entry.id!)}`);
@@ -107,9 +102,17 @@ export function preloadEntireWorkshop(source: string): Promise<void> {
         root.querySelectorAll('template').forEach(template => {
           template.content.querySelectorAll('img[src]').forEach(image => add(image.getAttribute('src')));
         });
-        root.querySelectorAll('audio[src]').forEach(audio => addTopicMedia(audio.getAttribute('src'), 'audio'));
-        const topicSource = w.WorkshopTopic?.preloadSource?.(root);
-        addTopicMedia(topicSource, 'video');
+        root.querySelectorAll('audio[src]').forEach(audio => {
+          const key = originalResource(audio.getAttribute('src')!);
+          urls.add(key);
+          topicAudio.add(key);
+        });
+        root.querySelectorAll<HTMLElement>('[data-topic-background]').forEach(element => {
+          const url = element.dataset.topicBackground;
+          if (!url) return;
+          add(url);
+          backgrounds.add(originalResource(url));
+        });
         const module = parsed.querySelector<HTMLTemplateElement>('[data-expedition-imprint]')?.dataset.expeditionImprint;
         if (module) components.push(() => import(module));
         parsed.querySelectorAll<HTMLLinkElement>('link[rel="stylesheet"]').forEach(link => {
@@ -122,17 +125,20 @@ export function preloadEntireWorkshop(source: string): Promise<void> {
       });
     };
     let failures = 0;
+    const attempt = async (task: () => Promise<unknown>) => {
+      try { await task(); }
+      catch {
+        // A transient failure must not poison the shared cache or the rest of the queue.
+        await whenVisibleOnline();
+        try { await task(); } catch { failures++; }
+      }
+    };
     const run = async () => {
       while (tasks.length) {
         await whenVisibleOnline();
         const task = tasks.shift();
         if (!task) return;
-        try { await task(); }
-        catch {
-          // A transient failure must not poison the shared cache or the rest of the queue.
-          await whenVisibleOnline();
-          try { await task(); } catch { failures++; }
-        }
+        await attempt(task);
       }
     };
     // Finish every catalog image before any speculative detail, topic or large media.
@@ -141,10 +147,13 @@ export function preloadEntireWorkshop(source: string): Promise<void> {
     for (const url of catalogImages) tasks.push(() => warmResourceWithFallback(url));
     await Promise.all(Array.from({length: 6}, run));
     w.__workshopScope.catalogImagesReady = true;
-    // Discover topic streams and covers; other topic images/components stay deferred.
+    // Discover the scene, music and covers before starting any detail downloads.
     for (const path of topicPages) enqueuePage(path);
     await Promise.all(Array.from({length: 6}, run));
-    for (const [url, kind] of topicMedia) tasks.push(() => startStream(url, kind));
+    await whenVisibleOnline();
+    // Start the HTML download alongside music. Covers can load while it is in flight.
+    const scenes = Array.from(backgrounds, url => attempt(() => warmResource(url)));
+    for (const url of topicAudio) tasks.push(() => startStream(url, 'audio'));
     await Promise.all(Array.from({length: 6}, run));
     w.__workshopScope.topicMediaStarted = true;
     for (const url of topicCovers) if (!catalogImages.has(url)) {
@@ -154,12 +163,12 @@ export function preloadEntireWorkshop(source: string): Promise<void> {
     w.__workshopScope.topicCoversReady = true;
     for (const path of pages) if (path !== '/prints/' && !topicPages.has(path)) enqueuePage(path);
     await Promise.all(Array.from({length: 6}, run));
-    for (const url of urls) if (!catalogImages.has(url) && !topicCovers.has(url) && !topicMedia.has(url)) tasks.push(() => warmResourceWithFallback(url, fallbacks.get(url)));
+    for (const url of urls) if (!catalogImages.has(url) && !topicCovers.has(url) && !topicAudio.has(url) && !backgrounds.has(url)) tasks.push(() => warmResourceWithFallback(url, fallbacks.get(url)));
     tasks.push(...components);
     if (catalog.entries.some(entry => entry.model)) tasks.push(() => w.WorkshopApp.loadViewer());
-    await Promise.all(Array.from({length: 6}, run));
+    await Promise.all([...scenes, ...Array.from({length: 6}, run)]);
     complete = failures === 0;
-    w.__workshopPreloadStatus = {complete, failures, resources: urls.size, pages: pages.size, streaming: topicMedia.size};
+    w.__workshopPreloadStatus = {complete, failures, resources: urls.size, pages: pages.size, streaming: topicAudio.size};
   })().finally(() => {
     pending = undefined;
     w.__workshopScope.priority = false;

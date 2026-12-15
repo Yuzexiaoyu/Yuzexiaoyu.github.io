@@ -1,4 +1,8 @@
 {{ define "body-class" }}template-workshop{{ end }}
+{{ define "head" }}
+  {{ $still := resources.Get "prints/expedition-33/dusk33-still.webp" | fingerprint }}
+  <style media="(scripting: none)">.wk-topic-wallpaper { background: url("{{ $still.RelPermalink }}") 50% 10% / cover; }</style>
+{{ end }}
 {{ define "left-sidebar" }}<!-- Workshop uses its own navigation. -->{{ end }}
 {{ define "right-sidebar" }}{{ end }}
 {{ define "main" }}
@@ -17,21 +21,12 @@
   <article class="wk-topic-scene" aria-label="{{ .Title }}">
     {{ partial "workshop/expedition-music.html" . }}
     <div class="wk-topic-wallpaper" aria-hidden="true">
-      {{/* The poster is the first frame of this loop: https://motionbgs.com/clair-obscur */}}
-      {{ $poster := "prints/expedition-33/scene-loop-poster.webp" | relURL }}
-      <img data-topic-poster hidden width="1600" height="900" alt="">
-      <noscript><img src="{{ $poster }}" width="1600" height="900" alt=""></noscript>
-      <template data-topic-posters>
-        <img data-wide src="{{ $poster }}" alt="">
-        <img data-tall src="{{ "prints/expedition-33/scene-loop-portrait-poster.webp" | relURL }}" alt="">
-      </template>
-      <video data-topic-video autoplay muted playsinline loop disablepictureinpicture disableremoteplayback></video>
-      {{ partial "workshop/expedition-video-sources.html" . }}
+      {{ $background := resources.Get .Params.background | fingerprint }}
+      <iframe data-topic-background="{{ $background.RelPermalink }}" title="远征 33 · 暮海" tabindex="-1" sandbox="allow-scripts"></iframe>
     </div>
     <div class="wk-shell wk-topic-inner">
       <div class="wk-breadcrumb">
         <a href="{{ "prints/" | relURL }}" data-topic-back-workshop>← 返回工坊</a>
-        <button type="button" class="wk-text-link" data-topic-video-play hidden>播放背景视频</button>
         <button type="button" class="wk-text-link" data-topic-music-play hidden>播放配乐</button>
       </div>
     </div>

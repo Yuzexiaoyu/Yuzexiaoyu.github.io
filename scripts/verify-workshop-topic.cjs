@@ -9,12 +9,23 @@ let browser;
 before(async () => { browser = await chromium.launch({channel:'chrome', ignoreDefaultArgs:['--hide-scrollbars']}); });
 after(async () => { await browser?.close(); });
 
-async function playing(page, suffix) {
-  await page.waitForFunction(suffix => {
-    const video = document.querySelector('[data-topic-video]');
-    return video?.currentSrc.endsWith(suffix) && video.currentTime > .2 &&
-      !video.paused && video.videoWidth > 0 && video.classList.contains('is-playing');
-  },suffix,{timeout:15000});
+const backgroundURL = /\/prints\/expedition-33\/Dusk33-4K-Autoplay(?:\.[a-f\d]+)?\.html$/i;
+const frameSelector = 'iframe[data-topic-background]';
+
+async function backgroundReady(page) {
+  const scene = page.frameLocator(frameSelector).locator('#dusk.ready');
+  await scene.waitFor({timeout:15000});
+  assert.match(await scene.getAttribute('data-renderer'), /^(webgl2|canvas)$/);
+  return scene;
+}
+
+function trackBackground(page) {
+  const requests = [];
+  page.on('request', request => {
+    const path = new URL(request.url()).pathname;
+    if (backgroundURL.test(path) || path.startsWith('/prints/expedition-33/scene-loop')) requests.push(path);
+  });
+  return requests;
 }
 
 async function visiblePhoto(scope, expectedUrl) {
@@ -23,10 +34,12 @@ async function visiblePhoto(scope, expectedUrl) {
   const handle = await photo.elementHandle();
   await scope.page().waitForFunction(image => image.complete && image.naturalWidth > 0 &&
     image.checkVisibility({checkOpacity:true, checkVisibilityCSS:true}), handle);
-  assert.equal(await photo.evaluate(async image => {
+  const paths = await photo.evaluate(async (image, expected) => {
     await image.decode();
-    return new URL(image.currentSrc).pathname;
-  }), new URL(expectedUrl, base).pathname);
+    const original = url => new URL(window.__workshopResourceOriginals?.get(url) ?? url, document.baseURI).pathname;
+    return [original(image.currentSrc), original(expected)];
+  }, expectedUrl);
+  assert.equal(paths[0], paths[1]);
 }
 
 async function dragTouch(page, from, to) {
@@ -199,64 +212,57 @@ test('a vertical drag rotates the mobile model and its edge still scrolls the pa
   } finally { await page.close(); }
 });
 
-test('desktop reveals the opaque wallpaper through its dark cover or retry poster', async () => {
-  for (const retry of [false, true]) {
-    const page = await browser.newPage();
-    try {
-      if (retry) await page.addInitScript(() => {
-        const play = HTMLMediaElement.prototype.play;
-        HTMLMediaElement.prototype.play = function () {
-          if (this.matches('[data-topic-video]') && !navigator.userActivation.isActive) {
-            this.autoplay = false;
-            return Promise.reject(new DOMException('Gesture required', 'NotAllowedError'));
-          }
-          return play.call(this);
-        };
-      });
-      await page.goto(topic, {waitUntil:'domcontentloaded'});
-      if (retry) {
-        const button = page.getByRole('button', {name:'播放背景视频'});
-        await button.waitFor();
-        assert.equal(await page.locator('[data-topic-poster]').evaluate(poster => getComputedStyle(poster).opacity), '1');
-        await button.click();
+test('desktop renders the animated Dusk scene without requesting the old wallpaper', async () => {
+  const page = await browser.newPage();
+  const requests = trackBackground(page);
+  try {
+    await page.goto(topic);
+    const scene = await backgroundReady(page);
+    const frame = page.locator(frameSelector);
+    assert.equal(await frame.getAttribute('sandbox'), 'allow-scripts');
+    assert.equal(await frame.evaluate(el => getComputedStyle(el).pointerEvents), 'none');
+    assert.equal(requests.length, 1);
+    assert.match(requests[0], backgroundURL);
+    // The foreground canvas is repainted as the petals drift, even without WebGL.
+    assert.ok(await scene.evaluate(async box => {
+      const layer = box.querySelector('canvas:last-child');
+      const sample = document.createElement('canvas');
+      sample.width = 160;
+      sample.height = 90;
+      const ctx = sample.getContext('2d');
+      function snapshot() {
+        ctx.clearRect(0, 0, 160, 90);
+        ctx.drawImage(layer, 0, 0, 160, 90);
+        return sample.toDataURL();
       }
-      const samples = [];
-      for (const finished of [false, true]) {
-        const state = await page.waitForFunction(({retry, finished}) => {
-          const video = document.querySelector('[data-topic-video].is-playing');
-          if (!video || video.paused) return;
-          const wall = video.parentElement;
-          const cover = retry ? getComputedStyle(wall.querySelector('[data-topic-poster]')) : getComputedStyle(wall, '::before');
-          const opacity = Number(cover.opacity);
-          if (finished ? opacity !== 0 : opacity <= .2 || opacity >= .8) return;
-          const style = getComputedStyle(video);
-          return {video:[style.opacity, style.transitionProperty], duration:cover.animationDuration,
-            gradient:getComputedStyle(wall, '::after').backgroundImage, time:video.currentTime};
-        }, {retry, finished}, {timeout:8000});
-        const sample = await state.jsonValue();
-        assert.deepEqual(sample.video, ['1', 'none']);
-        assert.equal(sample.duration, '3s');
-        assert.match(sample.gradient, /linear-gradient/);
-        samples.push(sample);
+      const start = snapshot();
+      for (let i = 0; i < 12; i++) {
+        await new Promise(requestAnimationFrame);
+        if (snapshot() !== start) return true;
       }
-      assert.equal(samples[1].gradient, samples[0].gradient);
-      assert.ok(samples[1].time > samples[0].time);
-    } finally { await page.close(); }
-  }
+      return false;
+    }));
+  } finally { await page.close(); }
 });
 
-test('direct mobile entry plays and rotates while the workshop requests fail', async () => {
+test('direct mobile entry renders and rotates while the workshop requests fail', async () => {
   const page = await browser.newPage(devices['iPhone 13']);
   try {
     await page.route(/\/ts\/print-workshop\.|\/workshop\/catalog\.json/, route => route.abort());
     await page.goto(topic);
-    await playing(page,'scene-loop-portrait-stream-v1.webm');
-    assert.equal(await page.locator('[data-topic-video]').evaluate(v=>v.videoHeight),1280);
+    const scene = await backgroundReady(page);
+    const layer = await scene.locator('canvas:last-child').elementHandle();
+    assert.ok(await layer.evaluate(canvas => canvas.height > canvas.width));
     await page.getByText('工坊脚本加载失败，请刷新页面重试。').waitFor();
     const fallback = page.locator('[data-topic-grid] a[data-topic-item]').first();
     assert.match(await fallback.getAttribute('href'), /\/prints\/detail\/\?id=/);
     await page.setViewportSize({width:844,height:390});
-    await playing(page,'scene-loop-wide-stream-v1.webm');
+    await page.waitForFunction(() => {
+      const bounds = document.querySelector('iframe[data-topic-background]').getBoundingClientRect();
+      return bounds.width > bounds.height;
+    });
+    const context = await layer.ownerFrame();
+    await context.waitForFunction(canvas => canvas.isConnected && canvas.width > canvas.height, layer);
   } finally { await page.close(); }
 });
 
@@ -264,12 +270,11 @@ test('mobile wallpaper keeps its crop when the visible area grows or shrinks', a
   const page = await browser.newPage(devices['iPhone 13']);
   try {
     await page.goto(topic);
-    await playing(page, 'scene-loop-portrait-stream-v1.webm');
-    const video = page.locator('[data-topic-video]');
-    const bounds = await video.boundingBox();
-    const source = await video.evaluate(element => element.currentSrc);
-    const position = await video.evaluate(element => getComputedStyle(element).objectPosition);
-    assert.equal(position, '50% 50%');
+    const sceneLayer = (await backgroundReady(page)).locator('canvas:last-child');
+    const frame = page.locator(frameSelector);
+    const bounds = await frame.boundingBox();
+    const source = await frame.getAttribute('src');
+    const size = await sceneLayer.evaluate(canvas => [canvas.width, canvas.height]);
 
     // Change the fixed positioning area without resizing the large viewport, as a toolbar does.
     const scene = page.locator('.wk-topic-scene');
@@ -282,20 +287,20 @@ test('mobile wallpaper keeps its crop when the visible area grows or shrinks', a
     for (const height of [784, 844, 784]) {
       await scene.evaluate((element, pixels) => { element.style.height = pixels + 'px'; }, height);
       assert.equal((await scene.boundingBox()).height, height);
-      assert.deepEqual(await video.boundingBox(), bounds);
-      assert.equal(await video.evaluate(element => element.currentSrc), source);
-      assert.equal(await video.evaluate(element => getComputedStyle(element).objectPosition), position);
+      assert.deepEqual(await frame.boundingBox(), bounds);
+      assert.equal(await frame.getAttribute('src'), source);
+      assert.deepEqual(await sceneLayer.evaluate(canvas => [canvas.width, canvas.height]), size);
     }
   } finally { await page.close(); }
 });
 
-test('topic cards and details stay over the playing video on desktop and mobile', async () => {
+test('topic cards and details stay over the animated wallpaper on desktop and mobile', async () => {
   const cases = [
-    [devices['Desktop Chrome'], 'scene-loop-wide-stream-v1.webm'],
-    [{...devices['iPhone 13'], viewport:{width:320,height:568}}, 'scene-loop-portrait-stream-v1.webm'],
-    [{...devices['iPhone 13'], viewport:{width:844,height:390}}, 'scene-loop-wide-stream-v1.webm'],
+    devices['Desktop Chrome'],
+    {...devices['iPhone 13'], viewport:{width:320,height:568}},
+    {...devices['iPhone 13'], viewport:{width:844,height:390}},
   ];
-  for (const [device, source] of cases) {
+  for (const device of cases) {
     const page = await browser.newPage(device);
     try {
       await page.goto(topic);
@@ -304,13 +309,13 @@ test('topic cards and details stay over the playing video on desktop and mobile'
       assert.equal(await page.getByText('相关物品', {exact:true}).count(), 0);
       assert.equal(await cards.locator('.wk-badge').count(), 0);
       assert.deepEqual(await cards.locator('.wk-card-price').allTextContents(), ['¥15', '¥15']);
-      await playing(page,source);
+      const scene = await backgroundReady(page);
       assert.ok(await cards.evaluateAll(items => {
-        const video = document.querySelector('[data-topic-video]').getBoundingClientRect();
+        const backdrop = document.querySelector('iframe[data-topic-background]').getBoundingClientRect();
         return window.scrollY === 0 && items.every(item => {
           const card = item.getBoundingClientRect();
-          return card.top >= Math.max(0, video.top) && card.bottom <= Math.min(innerHeight, video.bottom) + 1 &&
-            card.left >= video.left && card.right <= video.right;
+          return card.top >= Math.max(0, backdrop.top) && card.bottom <= Math.min(innerHeight, backdrop.bottom) + 1 &&
+            card.left >= backdrop.left && card.right <= backdrop.right;
         });
       }));
       const first = cards.first();
@@ -318,10 +323,10 @@ test('topic cards and details stay over the playing video on desktop and mobile'
       const desktop = await page.locator('html').getAttribute('data-ui') !== 'mobile';
       const name = await first.locator('h3').innerText();
       const cover = await first.locator('img').getAttribute('src');
-      const wallpaper = await page.locator('[data-topic-video]').elementHandle();
-      const videoBounds = await wallpaper.boundingBox();
-      assert.equal(videoBounds.width, await page.evaluate(() => innerWidth));
-      const time = await wallpaper.evaluate(video => video.currentTime);
+      const wallpaper = await page.locator(frameSelector).elementHandle();
+      const wallpaperBounds = await wallpaper.boundingBox();
+      assert.equal(wallpaperBounds.width, await page.evaluate(() => innerWidth));
+      const layer = await scene.locator('canvas:last-child').elementHandle();
       await first.click();
       const detailRole = desktop ? 'dialog' : 'region';
       const panel = page.getByRole(detailRole, {name, exact:true});
@@ -345,7 +350,7 @@ test('topic cards and details stay over the playing video on desktop and mobile'
       }));
       await visiblePhoto(panel, cover);
       for (const card of await cards.all()) assert.equal(await card.isVisible(), false);
-      assert.deepEqual(await wallpaper.boundingBox(), videoBounds);
+      assert.deepEqual(await wallpaper.boundingBox(), wallpaperBounds);
       if (desktop) {
         assert.equal(await panel.evaluate(element => getComputedStyle(element).scrollbarWidth), 'none');
         assert.ok(await panel.locator('.wk-detail-grid').evaluate((grid, previousWidth) => {
@@ -361,11 +366,11 @@ test('topic cards and details stay over the playing video on desktop and mobile'
         assert.equal(await page.locator('.wk-topic-inner').evaluate(element => getComputedStyle(element).backgroundColor), 'rgba(0, 0, 0, 0)');
         await page.evaluate(() => window.scrollTo({top:80, behavior:'instant'}));
         assert.ok(await page.evaluate(() => window.scrollY > 0));
-        assert.deepEqual(await wallpaper.boundingBox(), videoBounds);
+        assert.deepEqual(await wallpaper.boundingBox(), wallpaperBounds);
       }
       await panel.locator('[data-view="photo"]').nth(1).click();
       await page.waitForFunction(url => document.querySelector('[data-stage-image]')?.getAttribute('src') !== url, cover);
-      await page.waitForFunction(({video, time}) => video.isConnected && !video.paused && Math.abs(video.currentTime - time) > .2, {video:wallpaper, time});
+      assert.ok(await layer.evaluate(canvas => canvas.isConnected));
 
       await panel.getByRole('button', {name:'加入购物车'}).click();
       await page.locator('[data-open-cart]').click();
@@ -392,7 +397,7 @@ test('topic cards and details stay over the playing video on desktop and mobile'
       }
       await panel.waitFor({state:'hidden'});
       assert.equal(await first.isVisible(), true);
-      assert.deepEqual(await wallpaper.boundingBox(), videoBounds);
+      assert.deepEqual(await wallpaper.boundingBox(), wallpaperBounds);
       assert.equal(await first.evaluate(card => card === document.activeElement), true);
       const second = cards.nth(1);
       await second.click();
@@ -410,7 +415,8 @@ test('topic cards and details stay over the playing video on desktop and mobile'
       await page.keyboard.press('Escape');
       await secondDetail.waitFor({state:'hidden'});
       assert.equal(page.url(), topic);
-      assert.ok(await wallpaper.evaluate(video => video.isConnected && !video.paused));
+      assert.ok(await wallpaper.evaluate(frame => frame.isConnected));
+      assert.ok(await layer.evaluate(canvas => canvas.isConnected));
     } finally { await page.close(); }
   }
 });
@@ -504,86 +510,40 @@ test('the workshop lists one Malorian card and its detail has no link to the oth
   } finally { await page.close(); }
 });
 
-test('home starts the video while workshop HTML is pending, reuses it and releases playback on return', async () => {
+test('home warms one Dusk document and reuses it across workshop visits', async () => {
   const page = await browser.newPage(devices['Pixel 7']);
-  let releaseWorkshop;
-  const held = new Promise(resolve => { releaseWorkshop = resolve; });
-  const requests = [];
+  const requests = trackBackground(page);
   try {
-    page.on('request', request => requests.push(new URL(request.url()).pathname));
-    await page.route(base+'/prints/', async route => {
-      await held;
-      await route.continue().catch(() => {});
-    });
-    await page.addInitScript(() => {
-      Object.defineProperty(navigator.connection, 'effectiveType', {get:()=> '4g'});
-      const src = Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype, 'src');
-      Object.defineProperty(HTMLMediaElement.prototype, 'src', {...src, set(url) {
-        if (this instanceof HTMLVideoElement && url.includes('scene-loop-portrait-stream-v1.webm')) {
-          (window.topicVideoStarts ??= []).push({
-            element:this, path:location.pathname, preload:this.preload,
-            coversReady:[...document.querySelectorAll('.m-home-track [aria-hidden="false"] .article-image img')]
-              .every(img=>img.complete && img.naturalWidth > 0),
-            workshopCached:!!window.swup.cache.get('/prints/')
-          });
-        }
-        src.set.call(this, url);
-      }});
-    });
-    await Promise.all([
-      page.waitForRequest(request => request.url().endsWith('/scene-loop-portrait-stream-v1.webm')),
+    const [response] = await Promise.all([
+      page.waitForResponse(backgroundURL),
       page.goto(base+'/',{waitUntil:'domcontentloaded'})
     ]);
-    await page.waitForFunction(()=>window.swupReady);
-    await page.waitForFunction(()=>window.topicVideoStarts?.length);
-    const workshopRequest = requests.indexOf('/prints/');
-    assert.ok(workshopRequest >= 0 && workshopRequest < requests.indexOf('/prints/expedition-33/scene-loop-portrait-stream-v1.webm'));
-    assert.ok(!requests.includes('/prints/expedition-33/'));
-    assert.deepEqual(await page.evaluate(()=>{
-      const {path, preload, coversReady, workshopCached} = window.topicVideoStarts[0];
-      return {path, preload, coversReady, workshopCached};
-    }), {path:'/', preload:'metadata', coversReady:true, workshopCached:false});
-    releaseWorkshop();
-    await page.waitForFunction(()=>window.swup.cache.get('/prints/'));
+    assert.equal(response.request().resourceType(), 'fetch');
+    assert.ok(response.ok());
+    await page.waitForFunction(url => !!window.__workshopResources.get(url)?.url, response.url());
+    const cached = await page.evaluate(url => window.__workshopResources.get(url).url, response.url());
+    assert.match(cached, /^blob:/);
+    assert.equal(await page.locator(frameSelector).count(), 0);
     await page.locator('.m-home-track [aria-hidden="false"] .home-pinned-card .article-image a').tap();
-    await page.locator('[data-catalog-entries] [data-workshop-item]').first().waitFor();
-    assert.equal(await page.evaluate(()=>window.topicVideoStarts[0].element.preload), 'metadata');
-    await page.locator('.wk-topic-card').focus();
-    await page.waitForFunction(()=>window.topicVideoStarts[0].element.preload === 'auto');
-    await page.waitForFunction(()=>window.swup.cache.get('/prints/expedition-33/'));
-    await page.locator('.wk-topic-card').tap();
-    await playing(page,'scene-loop-portrait-stream-v1.webm');
-    assert.ok(await page.locator('[data-topic-video]').evaluate(video =>
-      window.topicVideoStarts.length === 1 && window.topicVideoStarts[0].element === video
-    ));
-    await page.waitForFunction(()=>document.querySelector('[data-topic-music]')?.currentTime>.2);
-    const video = await page.locator('[data-topic-video]').elementHandle();
-    const music = await page.locator('[data-topic-music]').elementHandle();
-    await page.getByRole('link',{name:'← 返回工坊'}).tap();
-    await page.locator('.wk-topic-card').waitFor();
-    for (const media of [video,music]) assert.ok(await media.evaluate(el=>el.paused && !el.hasAttribute('src')));
-  } finally { releaseWorkshop(); await page.close(); }
-});
-
-test('desktop uses the compact wide source; mobile can retry another format on the same origin', async () => {
-  const page = await browser.newPage();
-  try {
-    await page.goto(topic);
-    await playing(page,'scene-loop-wide-stream-v1.webm');
+    const link = page.locator('[data-catalog-topic]');
+    for (let visit = 0; visit < 2; visit++) {
+      await link.focus();
+      await link.tap();
+      await backgroundReady(page);
+      const frame = await page.locator(frameSelector).elementHandle();
+      assert.equal(await frame.getAttribute('src'), cached);
+      assert.deepEqual(requests, [new URL(response.url()).pathname]);
+      await page.waitForFunction(() => {
+        const music = document.querySelector('[data-topic-music]');
+        return music && !music.paused && music.currentTime > .2;
+      });
+      const music = await page.locator('[data-topic-music]').elementHandle();
+      await page.locator('[data-topic-back-workshop]').tap();
+      await link.waitFor();
+      assert.ok(await frame.evaluate(el => !el.isConnected));
+      assert.ok(await music.evaluate(el => el.paused));
+    }
   } finally { await page.close(); }
-
-  const mobile = await browser.newPage(devices['iPhone 13']);
-  const failures = new Set();
-  try {
-    await mobile.route('**/scene-loop-portrait-stream-v1.webm',route=>{
-      failures.add(new URL(route.request().url()).pathname.split('.').pop());
-      return route.abort();
-    });
-    await mobile.goto(topic);
-    await playing(mobile,'scene-loop-portrait-stream-v1.mp4');
-    assert.equal(await mobile.locator('video').evaluate(v=>new URL(v.currentSrc).origin),new URL(base).origin);
-    assert.deepEqual([...failures],['webm']);
-  } finally { await mobile.close(); }
 });
 
 for (const device of ['Desktop Chrome', 'Pixel 7']) {
@@ -640,69 +600,41 @@ for (const device of ['Desktop Chrome', 'Pixel 7']) {
   }
 }
 
-test('the catalog waits for both cover decodes before warming expedition item covers and topic metadata', async () => {
+test('the catalog shares an unfinished background request with an explicit topic visit', async () => {
   const page = await browser.newPage(devices['Pixel 7']);
+  const requests = trackBackground(page);
+  let release;
+  const held = new Promise(resolve => { release = resolve; });
   try {
-    const snapshot = await (await page.request.get(base + '/workshop/catalog.json')).json();
-    const itemCovers = snapshot.entries.filter(entry => entry.topic === 'expedition-33' && entry.status === 'published')
-      .slice(0, 2).map(entry => new URL(entry.images[0].url, base).pathname);
-    const itemRequests = [];
-    page.on('request', request => {
-      const url = new URL(request.url()).pathname;
-      if (itemCovers.includes(url)) itemRequests.push(url);
+    await page.route(backgroundURL, async route => {
+      await held;
+      await route.continue().catch(() => {});
     });
-    await page.addInitScript(() => {
-      Object.defineProperty(navigator.connection, 'effectiveType', {get:()=> '4g'});
-      const gates = {};
-      for (const name of ['product', 'topic']) {
-        gates[name] = {};
-        gates[name].ready = new Promise(resolve => {gates[name].release = resolve;});
-      }
-      window.coverGates = gates;
-      const decode = HTMLImageElement.prototype.decode;
-      HTMLImageElement.prototype.decode = function () {
-        const name = this.closest('[data-catalog-entries]') ? 'product' : this.closest('[data-catalog-topic]') ? 'topic' : null;
-        const decoded = decode.call(this);
-        if (!name) return decoded;
-        gates[name].requested = true;
-        return Promise.all([decoded, gates[name].ready]).then(()=>{gates[name].decoded = true;});
-      };
-      window.warmedVideos = [];
-      const src = Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype, 'src');
-      Object.defineProperty(HTMLMediaElement.prototype, 'src', {...src, set(url) {
-        if (this instanceof HTMLVideoElement && url.endsWith('/scene-loop-portrait-stream-v1.webm')) window.warmedVideos.push(this);
-        src.set.call(this, url);
-      }});
-    });
-    await page.goto(base+'/prints/',{waitUntil:'domcontentloaded'});
-    await page.waitForFunction(()=>window.coverGates.product.requested && window.coverGates.topic.requested);
-    assert.equal(await page.evaluate(()=>window.warmedVideos.length), 0);
-    assert.deepEqual(itemRequests, []);
-    await page.evaluate(()=>window.coverGates.product.release());
-    await page.waitForFunction(()=>window.coverGates.product.decoded);
-    assert.equal(await page.evaluate(()=>window.warmedVideos.length), 0);
-    assert.deepEqual(itemRequests, []);
-    await page.evaluate(()=>window.coverGates.topic.release());
-    await page.waitForFunction(()=>window.warmedVideos.length);
-    await page.waitForFunction(covers => {
-      const loaded = new Set(performance.getEntriesByType('resource').map(entry => new URL(entry.name).pathname));
-      return covers.every(cover => loaded.has(cover));
-    }, itemCovers);
-    assert.deepEqual(itemRequests.sort(), itemCovers.sort());
-    assert.deepEqual(await page.evaluate(()=>window.warmedVideos.map(video=>video.preload)), ['metadata']);
-    await page.locator('[data-catalog-topic]').focus();
-    await page.waitForFunction(()=>window.warmedVideos[0].preload === 'auto');
+    const [request] = await Promise.all([
+      page.waitForRequest(backgroundURL),
+      page.goto(base+'/prints/', {waitUntil:'domcontentloaded'})
+    ]);
+    assert.equal(request.resourceType(), 'fetch');
+    assert.ok(await page.evaluate(() => window.__workshopScope.catalogImagesReady));
+    assert.equal(await page.locator(frameSelector).count(), 0);
     await page.locator('[data-catalog-topic]').tap();
-    await playing(page,'scene-loop-portrait-stream-v1.webm');
-    assert.ok(await page.locator('[data-topic-video]').evaluate(video=>
-      window.warmedVideos.length === 1 && window.warmedVideos[0] === video));
-  } finally { await page.close(); }
+    await page.waitForURL(topic);
+    await page.locator('[data-topic-item]').first().waitFor();
+    release();
+    await backgroundReady(page);
+    assert.match(await page.locator(frameSelector).getAttribute('src'), /^blob:/);
+    assert.deepEqual(requests, [new URL(request.url()).pathname]);
+  } finally { release(); await page.close(); }
 });
 
 test('topic cards are visible on direct entry without JavaScript', async () => {
   const page = await browser.newPage({javaScriptEnabled:false});
   try {
-    await page.goto(topic, {waitUntil:'domcontentloaded'});
+    const [poster] = await Promise.all([
+      page.waitForResponse(response => response.url().includes('/dusk33-still.')),
+      page.goto(topic, {waitUntil:'domcontentloaded'})
+    ]);
+    assert.ok(poster.ok());
     const cards = page.locator('[data-topic-item]');
     assert.ok(await cards.count() >= 2);
     assert.ok(await cards.evaluateAll(nodes => nodes.every(card =>
@@ -787,7 +719,7 @@ test('the workshop topic is usable while its catalog and bundle requests are sti
     await page.waitForFunction(()=>document.querySelector('[data-catalog-lead] img')?.naturalWidth>0);
     assert.match(await lead.getAttribute('href'),/\/prints\/detail\/\?id=/);
     await page.locator('.wk-topic-card').tap();
-    await playing(page,'scene-loop-portrait-stream-v1.webm');
+    await backgroundReady(page);
     await page.waitForFunction(()=>document.querySelector('[data-topic-music]')?.currentTime>.2);
     assert.match(await page.locator('[data-topic-music]').evaluate(audio=>audio.currentSrc),/\/lumiere-aac-v3\.m4a$/);
     const cards = page.locator('[data-topic-grid] a[data-topic-item]');
@@ -910,66 +842,35 @@ test('a failed AV1 click preload hands its H.264 fallback to the detail player',
   } finally { await page.close(); }
 });
 
-test('switching to 3G cancels pending background media but the chosen topic can still play', async () => {
+test('a failed Dusk fetch retries on direct mobile entry', async () => {
   const page = await browser.newPage(devices['Pixel 7']);
-  let releaseVideo;
-  const held = new Promise(resolve=>{releaseVideo=resolve;});
-  const portrait = '**/scene-loop-portrait-stream-v1.webm';
+  const requests = trackBackground(page);
   try {
-    await page.addInitScript(()=>{
-      window.__networkForTopic='4g';
-      Object.defineProperty(navigator.connection,'effectiveType',{get:()=>window.__networkForTopic});
-      const src=Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype,'src');
-      Object.defineProperty(HTMLMediaElement.prototype,'src',{...src,set(url){
-        if(this instanceof HTMLVideoElement && String(url).includes('scene-loop-portrait-stream-v1.webm')) window.__firstTopicVideo ??= this;
-        src.set.call(this,url);
-      }});
-    });
-    await page.route(portrait,async route=>{await held;await route.continue().catch(()=>{});});
-    await Promise.all([page.waitForRequest(portrait),page.goto(base+'/',{waitUntil:'domcontentloaded'})]);
-    await page.evaluate(()=>{
-      window.__networkForTopic='3g';
-      navigator.connection.dispatchEvent(new Event('change'));
-    });
-    await page.waitForFunction(()=>window.__firstTopicVideo && !window.__firstTopicVideo.hasAttribute('src'));
-    releaseVideo();
-    await page.locator('.m-home-track [aria-hidden="false"] .home-pinned-card .article-image a').tap();
-    await page.locator('.wk-topic-card').tap();
-    await playing(page,'scene-loop-portrait-stream-v1.webm');
-  } finally {releaseVideo();await page.close();}
-});
-
-test('a failed background can be retried from its poster', async () => {
-  const page = await browser.newPage(devices['Pixel 7']);
-  try {
-    const media = /scene-loop-portrait-(?:stream-v1|2x)\.(mp4|webm)$/;
-    await page.route(media,route=>route.abort());
-    await page.goto(topic);
-    const retry = page.getByRole('button',{name:'播放背景视频'});
-    await retry.waitFor();
-    assert.ok(await page.locator('[data-topic-poster]').isVisible());
-    await page.unroute(media);
-    await retry.tap();
-    await playing(page,'scene-loop-portrait-stream-v1.webm');
-    assert.ok(await retry.isHidden());
+    await page.route(backgroundURL, route => route.abort(), {times:1});
+    await page.goto(topic, {waitUntil:'domcontentloaded'});
+    await backgroundReady(page);
+    assert.match(requests[0], backgroundURL);
+    assert.ok(requests.length >= 2 && requests.every(path => path === requests[0]));
   } finally { await page.close(); }
 });
 
-test('a tap starts the background when the browser denies autoplay', async () => {
+test('denied audio autoplay leaves Dusk running and allows manual music playback', async () => {
   const page = await browser.newPage(devices['iPhone 13']);
   try {
     await page.addInitScript(() => {
       const play = HTMLMediaElement.prototype.play;
       HTMLMediaElement.prototype.play = function () {
-        if (this.matches('[data-topic-video]') && !navigator.userActivation.isActive) {
-          this.autoplay = false;
+        if (this.matches('[data-topic-music]') && !navigator.userActivation.isActive) {
           return Promise.reject(new DOMException('Gesture required','NotAllowedError'));
         }
         return play.call(this);
       };
     });
     await page.goto(topic);
-    await page.getByRole('button',{name:'播放背景视频'}).tap();
-    await playing(page,'scene-loop-portrait-stream-v1.webm');
+    await backgroundReady(page);
+    const retry = page.locator('[data-topic-music-play]');
+    await retry.tap();
+    await page.waitForFunction(() => document.querySelector('[data-topic-music]')?.currentTime > .2);
+    assert.ok(await retry.isHidden());
   } finally { await page.close(); }
 });

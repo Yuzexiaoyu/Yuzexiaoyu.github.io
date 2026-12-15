@@ -656,7 +656,13 @@
 - E146：`assets/ts/print-workshop.ts` 的模型标记与手机 `posters` 映射。
 - E147：`.local/print-workshop/qa/media-flash/check.cjs`、`baseline.json`、`results.json`。
 
-## 33号远征队专题背景视频
+## 33号远征队专题动态背景
+
+2026-12-15 起，专题使用 `assets/prints/expedition-33/Dusk33-4K-Autoplay.html`。Hugo 根据文件内容生成带指纹的地址。工坊入口和专题页通过 `data-topic-background` 指向同一份资源。预加载只下载文件，进入专题后再由独立 iframe 运行 WebGL 2 或 Canvas 动画。禁用脚本时显示同一场景的静态图。
+
+站内副本读取最后一次可见性变化，避免 iframe 初次出现时同时收到隐藏与显示通知而暂停。配乐独立播放。具体顺序见[预加载流程](preload-sequence.md)。
+
+### 历史版本
 
 专题 `/prints/expedition-33/` 的循环背景取自 MotionBGS 的 4K 桌面动态壁纸（3840 × 2160 MP4）。[MotionBGS · Clair Obscur: Expedition 33 Live Wallpaper](https://motionbgs.com/clair-obscur)
 

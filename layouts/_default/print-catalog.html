@@ -44,7 +44,8 @@
         <p class="wk-empty wk-catalog-loading" data-catalog-status><span>正在打开工坊…</span></p>
       </div>
       {{ with .Site.GetPage "/page/expedition-33" }}
-        <a class="wk-card wk-topic-card" data-catalog-topic href="{{ .RelPermalink }}">
+        {{ $background := resources.Get .Params.background | fingerprint }}
+        <a class="wk-card wk-topic-card" data-catalog-topic href="{{ .RelPermalink }}" data-topic-background="{{ $background.RelPermalink }}">
           <div class="wk-card-image"><img src="{{ .Params.cover | absURL }}" width="500" height="400" alt="" loading="eager" fetchpriority="high" decoding="async"></div>
           <div class="wk-card-info"><h2>{{ .Title }}</h2></div>
           {{ partial "workshop/expedition-music.html" . }}
@@ -52,7 +53,6 @@
       {{ end }}
     </div>
     {{ with .Site.GetPage "/page/expedition-33" }}
-      {{ partial "workshop/expedition-video-sources.html" . }}
       {{ with $snapshot.entries }}
         <template data-topic-item-covers>
           {{ range first 2 (where (where . "status" "published") "topic" "expedition-33") }}

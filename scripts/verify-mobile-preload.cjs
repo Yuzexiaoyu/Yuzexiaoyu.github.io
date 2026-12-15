@@ -4,6 +4,12 @@ const path = require('node:path');
 const assert = require('node:assert/strict');
 const {chromium, devices} = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
 const base = process.argv[2] || 'http://127.0.0.1:13147';
+const topicBackground = /^\/prints\/expedition-33\/Dusk33-4K-Autoplay(?:\.[a-f\d]+)?\.html$/i;
+const isBackground = request => topicBackground.test(new URL(request.url).pathname);
+function checkBackgroundRequests(requests) {
+  assert.deepEqual(requests.filter(isBackground).map(request => request.type), ['Fetch']);
+  assert.deepEqual(requests.filter(request => request.url.includes('/prints/expedition-33/scene-loop')), []);
+}
 const out = process.argv[3] || '.local/mobile-preload-2026-11-18/checks';
 fs.mkdirSync(out, {recursive:true});
 const results = [];
@@ -172,53 +178,57 @@ async function ready(page, targets) {
         await page.waitForFunction(()=>window.swupReady && document.querySelector('.home-article-list .article-image img[loading="eager"]'));
         const workshopPage = r => r.type==='Fetch' && new URL(r.url).pathname==='/prints/';
         const workshop = r => r.url.endsWith('/workshop/catalog.json') || r.url.includes('/ts/print-workshop.') || workshopPage(r);
-        const videoPath = '/prints/expedition-33/scene-loop-'+(device ? 'portrait' : 'wide')+'-stream-v1.webm';
-        const video = r => new URL(r.url).pathname===videoPath;
         const article = r => r.type==='Fetch' && new URL(r.url).pathname.startsWith('/p/');
         assert.ok(requests.some(r=>r.type==='Image' && r.url.includes('/p/')));
-        assert.ok(!requests.some(r=>workshop(r) || article(r) || video(r)));
+        assert.ok(!requests.some(r=>workshop(r) || article(r) || isBackground(r)));
         const catalogRequest = page.waitForRequest(r=>r.url().endsWith('/workshop/catalog.json'));
-        const videoRequest = page.waitForRequest(r=>new URL(r.url()).pathname===videoPath);
         release();
-        await Promise.all([catalogRequest,videoRequest]);
-        assert.ok(requests.findIndex(workshopPage)>=0 && requests.findIndex(workshopPage)<requests.findIndex(video));
-        assert.equal(await page.evaluate(()=>window.swup.cache.has('/prints/')),false);
-        releaseWorkshop();
-        await page.waitForFunction(()=>window.swup.cache.has('/prints/'));
-        assert.ok(!requests.some(article));
+        await catalogRequest;
+        assert.ok(!requests.some(isBackground));
+        const workshopRequest = page.waitForRequest(r=>new URL(r.url()).pathname==='/prints/');
         releaseCatalog();
+        await workshopRequest;
+        assert.equal(await page.evaluate(()=>window.swup.cache.has('/prints/')),false);
+        assert.ok(!requests.some(isBackground));
+        releaseWorkshop();
         await page.waitForFunction(()=>window.__preloadAudit.requests.length>0);
+        checkBackgroundRequests(requests);
+        assert.ok(requests.findIndex(workshopPage)>=0 && requests.findIndex(workshopPage)<requests.findIndex(isBackground));
         const firstArticle = requests.findIndex(article);
-        assert.ok(firstArticle>0);
+        assert.ok(firstArticle>requests.findIndex(isBackground));
         assert.equal(requests.slice(0,firstArticle).filter(workshop).length,3);
         assert.deepEqual(errors,[]);
-        return {workshopBeforeArticles:true,videoWhileWorkshopPending:true,failedCover:!!device};
+        return {workshopBeforeArticles:true,backgroundAfterCatalog:true,failedCover:!!device};
       } finally {release();releaseCatalog();releaseWorkshop();await context.close();}
     });
-    await check('one stalled cover releases the queue, then loads; home is fetched once before navigation', async () => {
+    await check('one stalled cover defers the topic background until it loads; home is fetched once before navigation', async () => {
       const {context,page,requests,errors} = await create('Pixel 7');
       let releaseCover;
       const held = new Promise(resolve=>{releaseCover=resolve;});
       try {
         await page.route('**/lighthouse.webp', async route=>{await held;await route.continue().catch(()=>{});});
         await Promise.all([
-          page.waitForRequest(request=>request.url().endsWith('/scene-loop-portrait-stream-v1.webm')),
+          page.waitForRequest(request=>request.url().endsWith('/lighthouse.webp')),
           page.goto(base+'/',{waitUntil:'domcontentloaded'})
         ]);
         const cover = '.m-home-track [aria-hidden="false"] img[src$="/lighthouse.webp"]';
         assert.equal(await page.locator(cover).evaluate(image=>image.complete),false);
+        assert.ok(!requests.some(isBackground));
         const homeRequests = requests.filter(request=>request.url===base+'/');
         assert.deepEqual(homeRequests.map(request=>request.type),['Document']);
+        const background = page.waitForRequest(request=>topicBackground.test(new URL(request.url()).pathname));
         releaseCover();
         await page.waitForFunction(selector=>document.querySelector(selector)?.naturalWidth>0,cover);
+        await background;
         await page.evaluate(()=>{window.__sameHomeDocument = true;});
         await page.locator('.m-home-track [aria-hidden="false"] .home-pinned-card .article-image a').tap();
         await page.locator('[data-workshop="catalog"]').waitFor();
         await page.goBack({waitUntil:'commit'});
         await page.locator('.m-home-track [aria-hidden="false"]').waitFor();
         assert.equal(await page.evaluate(()=>window.__sameHomeDocument),true);
+        checkBackgroundRequests(requests);
         assert.deepEqual(errors,[]);
-        return {initialHomeRequests:homeRequests.length,coverLoadedAfterTimeout:true,swupBack:true};
+        return {initialHomeRequests:homeRequests.length,coverLoadedBeforeBackground:true,swupBack:true};
       } finally {releaseCover();await context.close();}
     });
     await check('navigation cancels queued article work; failed preload retries on return', async () => {
