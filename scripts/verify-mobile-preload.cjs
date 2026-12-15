@@ -77,18 +77,19 @@ async function ready(page, targets) {
         assert.equal(targets.articles.length,5);
         await ready(page,targets);
         await page.waitForFunction(() => performance.getEntriesByType('resource').filter(r=>r.name.includes('/novel/covers/')).length===4);
-        await page.waitForFunction(() => window.__warmVideoEl?.readyState >= 1 &&
-          performance.getEntriesByType('resource').some(entry=>new URL(entry.name).pathname.startsWith('/music/') && entry.name.endsWith('.mp3')));
+        assert.ok(await page.evaluate(() => !window.__warmVideoEl && !window.__enableAudioPreload));
         const audit = await page.evaluate(() => window.__preloadAudit);
         assert.equal(audit.requests.length,targets.articles.length);
         assert.ok(audit.requests[0].coversReady && audit.requests[0].workshopReady,JSON.stringify(audit));
         assert.ok(audit.maxActive<=2,JSON.stringify(audit));
         assert.equal(requests.filter(r=>/\/novel\/covers\//.test(r.url)).length,4);
-        const media = [...new Set(requests.filter(r=>r.type==='Media').map(r=>new URL(r.url).pathname))];
+        const media = [...new Set(requests.map(r=>new URL(r.url).pathname))];
         const shelfVideos = media.filter(url=>url.startsWith('/novel/animations/'));
         const blogTracks = media.filter(url=>url.startsWith('/music/'));
-        assert.equal(shelfVideos.length,1);
-        assert.equal(blogTracks.length,1);
+        assert.deepEqual(shelfVideos,[]);
+        assert.deepEqual(blogTracks,[]);
+        assert.ok(media.some(url=>url.endsWith('/lumiere-aac-v3.m4a')));
+        assert.ok(media.some(url=>/^\/workshop\/media\/.*\.(webm|mp4)$/.test(url)));
         assert.ok(!requests.some(r=>/\.epub|aplayer|music-uploads/i.test(r.url)));
         await page.evaluate(() => {window.initMobilePage();window.initMobilePage();});
         await page.waitForTimeout(100);
@@ -161,13 +162,19 @@ async function ready(page, targets) {
       const {context,page,requests,errors} = await create(device);
       let release;
       const held = new Promise(resolve=>{release=resolve;});
-      let releaseCatalog;
-      const catalogHeld = new Promise(resolve=>{releaseCatalog=resolve;});
-      let releaseWorkshop;
-      const workshopHeld = new Promise(resolve=>{releaseWorkshop=resolve;});
+      let releaseBatch;
+      const batchHeld = new Promise(resolve=>{releaseBatch=resolve;});
+      const batch = [
+        /^\/ts\/print-workshop\..*\.js$/,
+        /^\/workshop\/catalog\.json$/,
+        /^\/prints\/$/,
+        /^\/workshop\/media\/[^/]+\.webp$/,
+        /^\/prints\/expedition-33\/key-art-cover\.webp$/
+      ];
+      const batchMatch = url => batch.some(pattern => pattern.test(url.pathname));
       try {
-        await page.route('**/workshop/catalog.json', async route => { await catalogHeld; await route.continue(); });
-        await page.route(base+'/prints/', async route => { await workshopHeld; await route.continue(); });
+        // Hold all five responses so a serialized request can never satisfy this check.
+        await page.route(batchMatch, async route => { await batchHeld; await route.continue().catch(()=>{}); });
         await page.route('**/p/*/*.webp', async route => {
           await held;
           // An image error should release the queue just like a decoded cover.
@@ -177,29 +184,32 @@ async function ready(page, targets) {
         await page.goto(base+'/',{waitUntil:'domcontentloaded'});
         await page.waitForFunction(()=>window.swupReady && document.querySelector('.home-article-list .article-image img[loading="eager"]'));
         const workshopPage = r => r.type==='Fetch' && new URL(r.url).pathname==='/prints/';
-        const workshop = r => r.url.endsWith('/workshop/catalog.json') || r.url.includes('/ts/print-workshop.') || workshopPage(r);
         const article = r => r.type==='Fetch' && new URL(r.url).pathname.startsWith('/p/');
         assert.ok(requests.some(r=>r.type==='Image' && r.url.includes('/p/')));
-        assert.ok(!requests.some(r=>workshop(r) || article(r) || isBackground(r)));
-        const catalogRequest = page.waitForRequest(r=>r.url().endsWith('/workshop/catalog.json'));
+        assert.ok(!requests.some(r=>batchMatch(new URL(r.url)) || article(r) || isBackground(r)));
+        const started = batch.map(pattern=>page.waitForRequest(r=>pattern.test(new URL(r.url()).pathname)));
         release();
-        await catalogRequest;
-        assert.ok(!requests.some(isBackground));
-        const workshopRequest = page.waitForRequest(r=>new URL(r.url()).pathname==='/prints/');
-        releaseCatalog();
-        await workshopRequest;
+        const initial = (await Promise.all(started)).map(r=>new URL(r.url()).pathname);
         assert.equal(await page.evaluate(()=>window.swup.cache.has('/prints/')),false);
-        assert.ok(!requests.some(isBackground));
-        releaseWorkshop();
+        assert.ok(!requests.some(r=>article(r) || isBackground(r)));
+        releaseBatch();
         await page.waitForFunction(()=>window.__preloadAudit.requests.length>0);
         checkBackgroundRequests(requests);
         assert.ok(requests.findIndex(workshopPage)>=0 && requests.findIndex(workshopPage)<requests.findIndex(isBackground));
         const firstArticle = requests.findIndex(article);
         assert.ok(firstArticle>requests.findIndex(isBackground));
-        assert.equal(requests.slice(0,firstArticle).filter(workshop).length,3);
+        const beforeArticles = requests.slice(0,firstArticle).map(r=>new URL(r.url).pathname);
+        for (const file of initial) assert.equal(beforeArticles.filter(p=>p===file).length,1,file);
+        const cardCovers = await page.evaluate(()=>{
+          const html = window.swup.cache.get('/prints/').html;
+          const catalog = new DOMParser().parseFromString(html,'text/html');
+          return [...catalog.querySelectorAll('[data-workshop="catalog"] .wk-card-image img[src]')]
+            .map(img=>new URL(img.getAttribute('src'),location.href).pathname);
+        });
+        assert.deepEqual(initial.slice(3).sort(),cardCovers.sort());
         assert.deepEqual(errors,[]);
-        return {workshopBeforeArticles:true,backgroundAfterCatalog:true,failedCover:!!device};
-      } finally {release();releaseCatalog();releaseWorkshop();await context.close();}
+        return {parallelWorkshopRequests:initial.length,workshopBeforeArticles:true,backgroundAfterCatalog:true,failedCover:!!device};
+      } finally {release();releaseBatch();await context.close();}
     });
     await check('one stalled cover defers the topic background until it loads; home is fetched once before navigation', async () => {
       const {context,page,requests,errors} = await create('Pixel 7');
@@ -280,27 +290,26 @@ async function ready(page, targets) {
         return {firstGroup:first.length,nextGroup:next.length,articleFetchesOnClick:0,novelCovers:8,errors};
       } finally {await context.close();}
     });
-    for (const mode of ['3g','hidden']) await check(mode+': pause background work and resume when conditions improve', async () => {
-      const {context,page,requests,errors} = await create(mode==='3g' ? 'Pixel 7' : undefined, mode);
+    await check('hidden: pause background work and resume when the page becomes visible', async () => {
+      const {context,page,requests,errors} = await create(undefined, 'hidden');
       try {
         await page.goto(base+'/',{waitUntil:'load'});
         await page.waitForFunction(()=>!!window.swup);
         await page.waitForTimeout(300);
         const speculative = requests.filter(r=>r.type==='Fetch'||/\/novel\/covers\/|\/novel\/animations\/|\/ts\/print-workshop/.test(r.url)||(r.type==='Media'&&new URL(r.url).pathname.startsWith('/music/')));
         assert.deepEqual(speculative,[]);
-        await page.evaluate(mode=>{
+        await page.evaluate(()=>{
           window.__restricted=false;
-          if (mode==='hidden') document.dispatchEvent(new Event('visibilitychange'));
-          else navigator.connection.dispatchEvent(new Event('change'));
-        },mode);
+          document.dispatchEvent(new Event('visibilitychange'));
+        });
         await ready(page,{articles:[],menu:['/novel/','/prints/']});
         await page.waitForFunction(()=>window.__preloadAudit.requests.length>0);
         assert.deepEqual(errors,[]);
         return {backgroundRequests:0,resumed:true,errors};
       } finally {await context.close();}
     });
-    await check('a browser reporting Save-Data warms the workshop before a tap', async () => {
-      const {context,page,requests,errors} = await create('Pixel 7','saveData');
+    for (const mode of ['3g','saveData']) await check(mode+': warms the workshop before a tap', async () => {
+      const {context,page,requests,errors} = await create('Pixel 7',mode);
       try {
         await page.goto(base+'/',{waitUntil:'load'});
         await ready(page,{articles:[],menu:['/prints/']});

@@ -208,7 +208,7 @@ export function bindWorkshopCart(root: HTMLElement, signal: AbortSignal, openCon
     const markup = items.map((item, index) => {
       const specs = [item.color, item.material, item.infill == null ? '' : `${item.infill}% 填充`].filter(Boolean);
       return `<li class="wk-cart-line" data-cart-line="${index}">
-        <div class="wk-cart-cover"><img alt="" decoding="async" hidden></div>
+        <div class="wk-cart-cover"><img crossorigin="anonymous" alt="" decoding="async" hidden></div>
         <div class="wk-cart-item"><strong>${e(item.name)}</strong>
           ${specs.length ? `<p>${e(specs.join(' · '))}</p>` : ''}
           ${item.price == null && item.hasPreview ? '<p class="wk-cart-unavailable">已下架或规格不可用，请移除后重新选择。</p>' : ''}

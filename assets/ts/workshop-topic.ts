@@ -1,10 +1,27 @@
 import {bindTopicMusic, primeTopicMusic} from './workshop-topic-music';
 import {canPreload} from './preload-policy';
-import {warmResource} from './workshop-resources';
+import {originalResource, warmResource} from './workshop-resources';
 
 let mounted: HTMLElement | null = null;
 let controller: AbortController | undefined;
 let catalog: {root: HTMLElement; card: HTMLAnchorElement | null; events: AbortController} | undefined;
+
+// This module is already in the head, before the full workshop bundle arrives.
+// Keep the first attempts so the regular queue can retry each failure just once.
+function startCatalogPreload() {
+  const w = window as any;
+  const template = document.querySelector<HTMLTemplateElement>('template[data-workshop-covers]');
+  if (!template || !w.swup?.preload || w.__workshopPreloadStatus?.complete) return;
+  const page: Promise<{html: string} | undefined> = w.swup.preload('/prints/').catch(() => undefined);
+  const covers = new Map<string, Promise<string>>();
+  template.content.querySelectorAll('img[src]').forEach(image => {
+    const key = originalResource(image.getAttribute('src')!);
+    covers.set(key, warmResource(key));
+  });
+  return {page, covers};
+}
+
+export type CatalogBatch = ReturnType<typeof startCatalogPreload>;
 
 function warmBackground(card: HTMLAnchorElement) {
   const source = card.dataset.topicBackground;
@@ -81,4 +98,4 @@ function mount(root: HTMLElement) {
   });
 }
 
-(window as any).WorkshopTopic = {mount, destroy, prepareCatalog};
+(window as any).WorkshopTopic = {mount, destroy, prepareCatalog, startCatalogPreload};

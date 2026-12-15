@@ -13,7 +13,7 @@ export function setStreamSource(media: HTMLMediaElement, url: string): void {
   if (media.src !== key || media.error) media.src = key;
 }
 
-function getStream(url: string, kind: MediaKind, seed?: HTMLMediaElement): HTMLMediaElement {
+export function getStream(url: string, kind: MediaKind, seed?: HTMLMediaElement): HTMLMediaElement {
   const key = originalResource(url);
   const cached = streams.get(key);
   if (cached && !cached.error && cached.src === key) return cached;
@@ -25,7 +25,10 @@ function getStream(url: string, kind: MediaKind, seed?: HTMLMediaElement): HTMLM
 
 // Resolve when the browser starts selecting/loading the stream, never at EOF.
 export async function startStream(url: string, kind: MediaKind): Promise<void> {
-  const media = getStream(url, kind);
+  return waitForStreamStart(getStream(url, kind));
+}
+
+export async function waitForStreamStart(media: HTMLMediaElement): Promise<void> {
   if (media.networkState === HTMLMediaElement.NETWORK_LOADING || media.readyState > 0) return;
   await new Promise<void>(resolve => {
     const started = () => {
@@ -54,6 +57,7 @@ export function reuseStream<T extends HTMLMediaElement>(placeholder: T, url: str
 export function releaseStream(media: HTMLMediaElement): boolean {
   if (![...streams.values()].includes(media)) return false;
   // Keep this element and its buffered bytes for the next Swup visit.
+  if (media instanceof HTMLVideoElement) media.autoplay = false;
   media.pause();
   return true;
 }

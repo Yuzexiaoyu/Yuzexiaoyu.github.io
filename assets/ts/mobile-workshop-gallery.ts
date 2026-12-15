@@ -1,17 +1,19 @@
 // Touch navigation is installed only by the mobile workshop detail page.
 export function initMobileGallerySwipe(stage: HTMLElement, buttons: HTMLButtonElement[], posters: (string|null|undefined)[], signal: AbortSignal) {
   const strip = buttons[0]?.parentElement;
-  const video = stage.querySelector('video');
   const active = () => buttons.find(button => !button.hidden && button.getAttribute('aria-pressed') === 'true');
   const adjacent = (button: HTMLButtonElement, step: -1|1) => {
     let index = buttons.indexOf(button) + step;
     while (buttons[index]?.hidden) index += step;
     return buttons[index];
   };
-  const media = Array.from(stage.querySelectorAll<HTMLElement>(
+  // A different clip may bring its own buffered video element between gestures.
+  const currentMedia = () => Array.from(stage.querySelectorAll<HTMLElement>(
     ':scope > :is(.wk-stage-image,.wk-stage-video,.wk-video-replay,.wk-video-bar,model-viewer,.wk-viewer-loading,.wk-viewer-failed)'
   ));
+  let media: HTMLElement[] = [];
   const preview = document.createElement('img');
+  preview.crossOrigin = 'anonymous';
   preview.className = 'wk-swipe-preview';
   preview.alt = ''; preview.setAttribute('aria-hidden','true'); preview.decoding = 'async'; preview.draggable = false;
   type Gesture = {id: number; x: number; y: number; base: number; raw: number; lastX: number; lastTime: number; velocity: number; horizontal: boolean; button: HTMLButtonElement; resume?: HTMLButtonElement};
@@ -49,7 +51,7 @@ export function initMobileGallerySwipe(stage: HTMLElement, buttons: HTMLButtonEl
     media.forEach(element => element.classList.add('wk-swipe-current'));
     stage.style.setProperty('--wk-swipe-x',`${offset}px`);
     stage.style.setProperty('--wk-swipe-neighbor-x',`${neighborSide*width+offset}px`);
-    const url = neighbor?.dataset.view === 'video' ? video?.getAttribute('poster') : neighbor && posters[buttons.indexOf(neighbor)];
+    const url = neighbor?.dataset.view === 'video' ? stage.querySelector('video')?.getAttribute('poster') : neighbor && posters[buttons.indexOf(neighbor)];
     preview.hidden = !url;
     if (url && preview.getAttribute('src') !== url) preview.src = url;
     if (!preview.isConnected) stage.append(preview);
@@ -108,6 +110,7 @@ export function initMobileGallerySwipe(stage: HTMLElement, buttons: HTMLButtonEl
     if (target.closest('model-viewer,a,input,select,textarea')||(buttonTarget&&!buttonTarget.hasAttribute('data-video-replay'))) return;
     const touch = event.touches[0], frame = stage.getBoundingClientRect();
     const button = active(); if (!button) return;
+    media = currentMedia();
     const resumed = takeOver();
     visualButton = button; width = frame.width;
     gesture = {id: touch.identifier, x: touch.clientX, y: touch.clientY, base: resumed.base, raw: resumed.base, lastX: touch.clientX, lastTime: performance.now(), velocity: 0, horizontal: false, button, resume: resumed.resume};

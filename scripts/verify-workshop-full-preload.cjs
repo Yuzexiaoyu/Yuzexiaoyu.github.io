@@ -13,7 +13,7 @@ const topicAudio = '/prints/expedition-33/lumiere-aac-v3.m4a';
 const catalog = JSON.parse(fs.readFileSync(path.join(root, 'workshop/catalog.json')));
 const mime = {'.html':'text/html','.js':'text/javascript','.css':'text/css','.json':'application/json','.webp':'image/webp','.png':'image/png','.jpg':'image/jpeg','.svg':'image/svg+xml','.mp4':'video/mp4','.webm':'video/webm','.m4a':'audio/mp4','.mp3':'audio/mpeg','.glb':'model/gltf-binary','.woff2':'font/woff2'};
 let server, browser;
-let streamBarrier;
+let streamBarrier, videoBarrier, coverOrigin;
 before(async () => {
   server = http.createServer((req, res) => {
     const pathname = decodeURIComponent(new URL(req.url, base).pathname);
@@ -23,14 +23,25 @@ before(async () => {
     if (!fs.existsSync(file)) {res.writeHead(404).end();return;}
     const size = fs.statSync(file).size;
     const headers = {'Content-Type':mime[path.extname(file)] || 'application/octet-stream','Cache-Control':'public, max-age=3600','Accept-Ranges':'bytes'};
+    if (coverOrigin && pathname === '/workshop/catalog.json') {
+      const json = fs.readFileSync(file,'utf8').replaceAll('"/workshop/media/', '"'+coverOrigin+'/workshop/media/');
+      res.writeHead(200,headers).end(json);
+      return;
+    }
+    if (coverOrigin && pathname.endsWith('/')) {
+      const html = fs.readFileSync(file,'utf8').replaceAll(base+'/workshop/media/',coverOrigin+'/workshop/media/')
+        .replaceAll(base+'/prints/expedition-33/key-art-cover.webp',coverOrigin+'/prints/expedition-33/key-art-cover.webp');
+      res.writeHead(200,headers).end(html);
+      return;
+    }
     const range = /^bytes=(\d+)-(\d*)$/.exec(req.headers.range || '');
-    const barrier = streamBarrier;
-    if (barrier && pathname === topicAudio) {
+    const barrier = pathname === topicAudio ? streamBarrier : videoBarrier?.path === pathname ? videoBarrier : null;
+    if (barrier) {
       const start = range ? Number(range[1]) : 0;
       const end = Math.min(range ? Number(range[2] || size-1) : size-1, size-1);
       res.writeHead(range ? 206 : 200, {...headers,'Content-Length':end-start+1,
         ...(range ? {'Content-Range':`bytes ${start}-${end}/${size}`} : {})});
-      const cut = Math.min(end+1, Math.floor(size*.45));
+      const cut = Math.min(end+1, barrier.cut ?? Math.floor(size*.45));
       const finish = async () => {
         await barrier.promise;
         if (res.destroyed) return;
@@ -139,8 +150,15 @@ for (const device of ['Desktop Chrome','Pixel 7']) {
         assert.equal(new Set(aliases).size,1, 'relative, main-site and CDN forms did not share bytes');
       }
       const streams = await page.evaluate(() => [...window.__workshopStreams.keys()]);
-      assert.equal(status.streaming, 1);
-      assert.deepEqual(streams, [base + topicAudio]);
+      const videoEntry = catalog.entries.find(e=>e.videos?.length);
+      const variants = [videoEntry.videos[0].url,videoEntry.videos[0].av1.url].map(path=>mediaOrigin+path);
+      const videoSource = streams.find(key=>variants.includes(key));
+      assert.ok(videoSource, 'the native product stream was not started');
+      assert.ok(variants.every(key=>!keys.includes(key)), 'a video was queued for a full Blob download');
+      assert.equal(status.streaming, 2);
+      assert.deepEqual(streams, [base + topicAudio,videoSource]);
+      assert.equal(requests.filter(url=>url.startsWith('/prints/detail/')).length,1);
+      await page.evaluate(url=>window.__firstVideo=window.__workshopStreams.get(url),videoSource);
       assert.ok(keys.includes(base + backgroundPath(requests)));
       const before = requests.length;
       const cdnBefore = cdnRequests.length;
@@ -158,20 +176,181 @@ for (const device of ['Desktop Chrome','Pixel 7']) {
       await page.waitForFunction(() => [...document.querySelectorAll('[data-viewer]')].some(v=>v.src?.startsWith('blob:')));
       await page.waitForFunction(() => [...document.querySelectorAll('[data-viewer]')].some(v=>v.loaded), null, {timeout:15000});
       assert.match(await detail.locator('[data-stage-image]').getAttribute('src'), /^blob:/);
-      const videoEntry = catalog.entries.find(e=>e.videos?.length);
       await page.evaluate(id => window.swup.navigate('/prints/detail/?id='+id+'&color=unrecognized&infill=20'), videoEntry.id);
       await page.locator('[data-workshop="detail"] [data-stage-video]').waitFor({state:'visible'});
       await page.waitForFunction(() => document.querySelector('[data-stage-video]')?.readyState>=2);
-      assert.match(await page.locator('[data-stage-video]').getAttribute('src'),/^blob:/);
-      const extra = requests.slice(before).filter(url=>/^\/prints\/(?:detail\/|expedition-33\/|$)|^\/workshop\/media\//.test(url));
+      assert.equal(await page.locator('[data-stage-video]').getAttribute('src'),videoSource);
+      assert.ok(await page.evaluate(()=>window.__firstVideo===document.querySelector('[data-stage-video]')));
+      const extra = requests.slice(before).filter(url=>base+url!==videoSource && (/^\/prints\/(?:detail\/|expedition-33\/|$)|^\/workshop\/media\//.test(url)));
       assert.deepEqual(extra,[], 'navigation fetched warmed content again');
-      assert.equal(cdnRequests.length, cdnBefore, 'navigation fetched CDN media again');
+      assert.deepEqual(cdnRequests.slice(cdnBefore).filter(url=>url!==videoSource), [], 'navigation fetched CDN media again');
       if (device === 'Pixel 7') assert.deepEqual(requests.filter(url=>url.startsWith('/workshop/media/')), []);
       assert.deepEqual(errors,[]);
       console.log(device, JSON.stringify(status));
     } finally {await context.close();}
   });
 }
+
+async function checkImageTransfers(verify) {
+  // Route interception disables the browser HTTP cache. Count actual requests at a second origin.
+  const {context,page,errors} = await makePage('Desktop Chrome');
+  const hits = [];
+  const edge = http.createServer((req,res) => {
+    const url = new URL(req.url,base);
+    hits.push([url.pathname,req.headers.origin,req.headers['if-none-match']]);
+    const headers = {'Access-Control-Allow-Origin':base,'Vary':'Origin','Cache-Control':'public, max-age=3600',ETag:'"cover"'};
+    if (req.headers['if-none-match']) return res.writeHead(304,headers).end();
+    for (const [name,value] of Object.entries(headers)) res.setHeader(name,value);
+    // Serve the same fixtures and byte ranges on the second origin.
+    server.emit('request',req,res);
+  });
+  await new Promise(resolve=>edge.listen(0,'127.0.0.1',resolve));
+  coverOrigin = 'http://127.0.0.1:'+edge.address().port;
+  try {
+    await verify(page,hits);
+    assert.deepEqual(errors,[]);
+  } finally {
+    coverOrigin=undefined;
+    await context.close();
+    edge.closeAllConnections();
+    await new Promise(resolve=>edge.close(resolve));
+  }
+}
+
+test('direct catalog entry reuses both CORS images without a Vary: Origin revalidation', async () => {
+  await checkImageTransfers(async (page,hits) => {
+    await page.goto(base+'/prints/');
+    await page.waitForFunction(()=>window.__workshopScope.catalogImagesReady);
+    const covers = await page.locator('[data-catalog-grid] .wk-card-image img').evaluateAll(async images =>
+      Promise.all(images.map(async image=>{
+        await image.decode();
+        return {path:new URL(image.src).pathname,cached:window.__workshopResources.get(image.src)?.url};
+      })));
+    assert.equal(covers.length,2);
+    for (const {path,cached} of covers) {
+      assert.match(cached,/^blob:/);
+      assert.deepEqual(hits.filter(hit=>hit[0]===path),[[path,base,undefined]]);
+    }
+  });
+});
+
+test('direct detail entry shares every gallery image with its poster and the background queue', async () => {
+  const entry = catalog.entries.find(item=>item.status==='published' && item.videos?.length && item.kind==='work');
+  await checkImageTransfers(async (page,hits) => {
+    await page.goto(base+'/prints/detail/?id='+entry.id);
+    await page.waitForFunction(()=>window.__workshopPreloadStatus?.complete);
+    const poster = await page.locator('[data-stage-video]').evaluate(video=>video.poster);
+    assert.match(poster,/^blob:/);
+    assert.equal(poster,await page.locator('[data-stage-image]').evaluate(image=>image.src));
+    for (const path of new Set(catalog.entries.filter(e=>e.status==='published').flatMap(e=>e.images.map(img=>img.url)))) {
+      assert.deepEqual(hits.filter(hit=>hit[0]===path),[[path,base,undefined]]);
+    }
+  });
+});
+
+for (const codec of ['webm','mp4']) {
+  test(codec+': native player starts before EOF and survives navigation', {timeout:30000}, async () => {
+    const {context,page,errors} = await makePage(codec==='webm'?'Desktop Chrome':'Pixel 7');
+    const asset = catalog.entries.find(entry=>entry.videos?.[0]?.av1).videos[0];
+    const path = codec==='webm'?asset.av1.url:asset.url;
+    if (codec==='mp4') await page.addInitScript(()=>{
+      const canPlay = HTMLMediaElement.prototype.canPlayType;
+      HTMLMediaElement.prototype.canPlayType = function(type) {
+        return type.includes('av01')?'':canPlay.call(this,type);
+      };
+    });
+    const transfers = [];
+    page.on('request',request=>{
+      if (new URL(request.url()).pathname===path) transfers.push([request.resourceType(),request.headers().range]);
+    });
+    let release;
+    videoBarrier = {path,cut:512*1024,promise:new Promise(resolve=>{release=resolve;})};
+    try {
+      await page.goto(base+'/prints/',{waitUntil:'domcontentloaded'});
+      await page.waitForFunction(url=>window.__workshopPreloadStatus?.complete && window.__workshopStreams.get(url)?.readyState>=2,base+path);
+      await page.evaluate(url=>{window.__firstVideo=window.__workshopStreams.get(url);},base+path);
+      await page.locator('[data-workshop-item]').first().click();
+      await page.waitForFunction(()=>{
+        const video = document.querySelector('[data-stage-video]');
+        return video===window.__firstVideo && video.currentTime>.05 && !video.paused && video.buffered.end(0)<video.duration;
+      });
+      assert.deepEqual(transfers,[['media','bytes=0-']]);
+      release();
+      await page.evaluate(()=>window.swup.navigate('/prints/'));
+      await page.locator('[data-workshop-item]').first().waitFor();
+      assert.ok(await page.evaluate(()=>window.__firstVideo.paused));
+      await page.locator('[data-workshop-item]').first().click();
+      await page.waitForFunction(()=>document.querySelector('[data-stage-video]')===window.__firstVideo && window.__firstVideo.currentTime>.05);
+      assert.equal(transfers.filter(([,range])=>range==='bytes=0-').length,1);
+      assert.ok(transfers.every(([kind])=>kind==='media'));
+      assert.deepEqual(errors,[]);
+    } finally {release();videoBarrier=undefined;await context.close();}
+  });
+}
+
+for (const failFirst of [false,true]) {
+  test('a click shares the pending detail shell'+(failFirst?' and retries a failed preload':''), async () => {
+    const {context,page,errors,requests} = await makePage('Desktop Chrome');
+    let release;
+    const held = new Promise(resolve=>{release=resolve;});
+    const details = requests.filter.bind(requests,url=>url.startsWith('/prints/detail/'));
+    try {
+      await page.route(base+'/prints/detail/', async route=>{
+        await held;
+        if (failFirst) await route.fulfill({status:503,body:'temporary'});
+        else await route.continue();
+      },{times:1});
+      await Promise.all([page.waitForRequest(base+'/prints/detail/'),page.goto(base+'/prints/')]);
+      const link = page.locator('[data-workshop-item]').first();
+      const href = await link.getAttribute('href');
+      const id = new URL(href,base).searchParams.get('id');
+      await link.click();
+      await page.waitForFunction(()=>window.swup.visit.to.url.startsWith('/prints/detail/'));
+      assert.deepEqual(details(),['/prints/detail/']);
+      release();
+      await page.locator('[data-stage-video]').waitFor();
+      assert.equal(new URL(page.url()).searchParams.get('id'),id);
+      await page.waitForFunction(()=>window.__workshopPreloadStatus?.complete);
+      assert.equal(details().length,failFirst?2:1);
+      assert.deepEqual(errors,[]);
+    } finally {release();await context.close();}
+  });
+}
+
+test('a catalog response cannot become the shared detail page', async () => {
+  const {context,page,errors,requests} = await makePage('Desktop Chrome');
+  try {
+    await page.route(base+'/prints/detail/', route=>route.fulfill({
+      status:200,contentType:'text/html',body:'<main data-workshop="catalog"></main>'
+    }),{times:1});
+    await page.goto(base+'/prints/');
+    await page.waitForFunction(()=>window.__workshopPreloadStatus?.complete);
+    await page.locator('[data-workshop-item]').first().click();
+    await page.locator('[data-workshop="detail"] [data-stage-video]').waitFor();
+    assert.equal(requests.filter(url=>url.startsWith('/prints/detail/')).length,2);
+    assert.deepEqual(errors,[]);
+  } finally {await context.close();}
+});
+
+test('details share the initial shell across IDs, query parameters and history', async () => {
+  const {context,page,errors,requests} = await makePage('Desktop Chrome');
+  const first = catalog.entries.find(e=>e.topic && e.kind==='work');
+  const other = catalog.entries.find(e=>e.videos?.length);
+  const target = '/prints/detail/?id='+first.id+'&from='+first.topic+'&color='+first.colors[0].id+'&infill='+first.fixed_infill;
+  try {
+    await page.goto(base+target);
+    await page.waitForFunction(()=>window.__workshopPreloadStatus?.complete);
+    await page.evaluate(id=>window.swup.navigate('/prints/detail/?id='+id),other.id);
+    await page.waitForFunction(name=>document.querySelector('[data-detail-breadcrumb]')?.textContent===name,other.name);
+    assert.equal(new URL(page.url()).searchParams.get('id'),other.id);
+    await page.goBack();
+    await page.waitForFunction(name=>document.querySelector('[data-detail-breadcrumb]')?.textContent===name,first.name);
+    assert.equal(page.url(),base+target);
+    assert.equal(await page.locator('[data-detail-back]').getAttribute('href'),'/prints/'+first.topic+'/');
+    assert.deepEqual(requests.filter(url=>url.startsWith('/prints/detail/')),[target]);
+    assert.deepEqual(errors,[]);
+  } finally {await context.close();}
+});
 
 test('cover completion gates workshop; a click shares a pending media request; other pages wait', {timeout:90000}, async () => {
   const {context,page,errors,requests} = await makePage('Desktop Chrome');
@@ -235,6 +414,35 @@ test('home loads one fish cover; four hover frames wait for the entire workshop 
     assert.match(qr,/^blob:/, 'compressed contact QR was not preloaded');
     assert.deepEqual(errors,[]);
   } finally {await context.close();}
+});
+
+test('failed catalog HTML still waits for the first covers before starting topics', {timeout:30000}, async () => {
+  const {context,page,errors,requests} = await makePage('Desktop Chrome');
+  const cover = '/prints/expedition-33/key-art-cover.webp';
+  let release;
+  const held = new Promise(resolve=>{release=resolve;});
+  try {
+    await page.route(base+cover, async route=>{await held;await route.continue();});
+    let attempts = 0;
+    await page.route(base+'/prints/', route=>{
+      attempts++;
+      return route.fulfill({status:503,body:'temporary'});
+    });
+    await Promise.all([
+      page.waitForRequest(base+cover),
+      page.waitForResponse(response=>response.url()===base+'/prints/' && attempts===2),
+      page.goto(base+'/',{waitUntil:'domcontentloaded'})
+    ]);
+    await page.waitForTimeout(250);
+    assert.equal(await page.evaluate(()=>window.__workshopScope.catalogImagesReady),false);
+    assert.ok(!requests.includes('/prints/expedition-33/'));
+    release();
+    await page.waitForFunction(()=>window.__workshopPreloadStatus);
+    assert.ok(requests.includes('/prints/expedition-33/'));
+    assert.equal(attempts,2);
+    assert.equal(requests.filter(path=>path===cover).length,1);
+    assert.deepEqual(errors,[]);
+  } finally {release();await context.close();}
 });
 
 for (const entryPath of ['/', '/prints/']) {
@@ -464,7 +672,11 @@ test('direct workshop entry remains usable and a failed preferred codec warms it
     await page.waitForFunction(()=>window.__workshopPreloadStatus?.complete,null,{timeout:60000});
     await page.evaluate(id=>window.swup.navigate('/prints/detail/?id='+id),entry.id);
     await page.waitForFunction(()=>document.querySelector('[data-stage-video]')?.readyState>=2);
-    assert.match(await page.locator('[data-stage-video]').getAttribute('src'),/^blob:/);
+    assert.equal(await page.locator('[data-stage-video]').getAttribute('src'),base+entry.videos[0].url);
+    assert.ok(await page.evaluate(()=>{
+      const player=document.querySelector('[data-stage-video]');
+      return window.__workshopStreams.get(player.src)===player;
+    }));
     assert.deepEqual(errors,[]);
   } finally {await context.close();}
 });

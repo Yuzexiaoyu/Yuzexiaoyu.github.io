@@ -5,9 +5,9 @@ import {initAdmin} from './print-admin';
 import {initMobileGallerySwipe} from './mobile-workshop-gallery';
 import {bindMobileVideoBar, mobileVideoBar} from './mobile-workshop-video';
 import {bindGalleryPhotos} from './workshop-gallery-photos';
-import {preloadCatalogEntries, preloadDetailVideos, productVideoSource, takePreloadedVideo, useOriginalVideo} from './workshop-preload';
+import {preloadCatalogEntries, productVideo, useOriginalVideo} from './workshop-preload';
 import {preloadEntireWorkshop} from './workshop-preload-all';
-import {bindResources, resourceAttribute, originalResource, readyResource, setResource, clearResource, resourceSource} from './workshop-resources';
+import {bindResources, resourceAttribute, originalResource, readyResource, reserveResource, setResource, clearResource, resourceSource} from './workshop-resources';
 import {bindWorkshopContact} from './workshop-contact';
 import {bindWorkshopCart} from './workshop-cart';
 import {releaseStream} from './workshop-streaming';
@@ -56,7 +56,7 @@ function entryCard(entry: Entry, index: number, inTopic = false): string {
     ? `<div class="exp33-price-line"><span>售价</span>${price}</div>` : price;
   const leadCover = index < (inTopic ? 2 : 1);
   return `<a class="wk-card" data-workshop-item ${inTopic ? `data-topic-item="${e(entry.id)}" data-entry-kind="${e(entry.kind)}"` : ''} href="/prints/detail/?${e(query.toString())}" style="--card-index:${index}">
-    <div class="wk-card-image"><img ${resourceAttribute(entry.images[0]?.url)} alt="${e(entry.name)}" loading="${leadCover ? 'eager' : 'lazy'}" fetchpriority="${leadCover ? 'high' : 'low'}" decoding="async">${badge ? `<span class="wk-badge">${badge}</span>` : ''}</div>
+    <div class="wk-card-image"><img crossorigin="anonymous" ${resourceAttribute(entry.images[0]?.url)} alt="${e(entry.name)}" loading="${leadCover ? 'eager' : 'lazy'}" fetchpriority="${leadCover ? 'high' : 'low'}" decoding="async">${badge ? `<span class="wk-badge">${badge}</span>` : ''}</div>
     <div class="wk-card-info"><div><${heading}>${e(entry.name)}</${heading}></div>${priceLine}</div>
   </a>`;
 }
@@ -174,6 +174,7 @@ function bindTopicDetails(root: HTMLElement, grid: HTMLElement, items: Entry[], 
     active = undefined;
     if (dialog && cartTrigger.parentElement === dialog) root.append(cartTrigger);
     content.querySelectorAll('video').forEach(video => {
+      if (releaseStream(video)) return;
       video.pause();
       clearResource(video);
       video.load();
@@ -299,8 +300,10 @@ async function detail(root: HTMLElement, signal: AbortSignal, addToCart: AddToCa
     const initialPreview=activePreview();
     const initialVideoIndex=firstVideoIndexForColor(entry,color?.id);
     const initialVideo=videos[initialVideoIndex];
-    const preloadedVideo=takePreloadedVideo(initialVideo?.url);
     const cover=initialPreview?photos.find(image=>initialPreview.image_ids.includes(image.id)):photos[0];
+    // Native video posters load without CORS. Share the gallery's Blob even
+    // on direct entry, before the background queue has reserved the photos.
+    if(videos.length && cover?.url)reserveResource(cover.url);
     const fixedInfill=entry.fixed_infill;
     let infill = fixedInfill??Number(params.get('infill')||15);
     if(!Number.isInteger(infill)||infill<15||infill>100)infill=15;
@@ -315,9 +318,9 @@ async function detail(root: HTMLElement, signal: AbortSignal, addToCart: AddToCa
     const stockInfill=fixedInfill==null?'':`<span aria-hidden="true">·</span><span>填充比例 <span data-infill-value>${e(fixedInfill)}%</span></span>`;
     container.innerHTML=`<div class="wk-detail-grid"><div class="wk-gallery">
       <div class="wk-stage">
-        ${videos.length?`<video class="wk-stage-video" data-stage-video ${resourceAttribute(cover?.url, 'poster')} ${mobile?'disablepictureinpicture disableremoteplayback':'controls'} ${initialVideo?'autoplay':'hidden'} playsinline preload="auto"></video>`:''}
+        ${videos.length?'<video class="wk-stage-video" data-stage-video hidden></video>':''}
         ${mobile&&videos.length?'<div class="wk-video-replay" data-video-replay-layer hidden><button type="button" data-video-replay aria-label="重新播放视频"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M9 5 19 12 9 19Z" fill="currentColor"/></svg></button></div>':''}
-        <img class="wk-stage-image" data-stage-image loading="eager" fetchpriority="high" decoding="async" ${resourceAttribute(cover?.url)} alt="${e(entry.name)}" ${videos.length||!cover?'hidden':''}>
+        <img class="wk-stage-image" data-stage-image crossorigin="anonymous" loading="eager" fetchpriority="high" decoding="async" ${resourceAttribute(cover?.url)} alt="${e(entry.name)}" ${videos.length||!cover?'hidden':''}>
         <span class="wk-photo-status" data-photo-status role="status" hidden></span>
         ${previews?'<p class="wk-color-placeholder" data-color-placeholder role="status" hidden></p>':''}
         ${entry.model?`<model-viewer data-viewer ${expeditionItem?'data-topic-model':''} alt="${e(entry.name)}的三维预览" camera-controls touch-action="${mobile?'none':'pan-y'}" zoom-sensitivity="0.1" camera-orbit="${cameraOrbit}" max-camera-orbit="auto auto 400%" environment-image="neutral" shadow-intensity="0.7" exposure="1" interaction-prompt="none" loading="eager" reveal="auto" hidden></model-viewer><div class="wk-viewer-loading" data-viewer-loading hidden><span></span>正在打开 3D 预览</div><div class="wk-viewer-failed" data-viewer-failed hidden><p>3D 预览暂未加载，仍可浏览图片。</p><button type="button" class="wk-button wk-secondary" data-retry-viewer>重试 3D</button></div>`:''}
@@ -363,16 +366,11 @@ async function detail(root: HTMLElement, signal: AbortSignal, addToCart: AddToCa
     </aside></div>`;
     bindResources(container);
     if (expeditionItem) root.dataset.expeditionDetail = entry.kind;
-    if(preloadedVideo){
-      const placeholder=container.querySelector<HTMLVideoElement>('[data-stage-video]')!;
-      for(const attribute of Array.from(placeholder.attributes))preloadedVideo.setAttribute(attribute.name,attribute.value);
-      placeholder.replaceWith(preloadedVideo);
-    }
     if(!topicItem)w.WorkshopIntro?.refresh?.(root);
     const viewer=container.querySelector<any>('[data-viewer]');
     const stageImage=container.querySelector<HTMLImageElement>('[data-stage-image]')!;
-    const stageVideo=container.querySelector<HTMLVideoElement>('[data-stage-video]');
-    if (stageVideo && !preloadedVideo && initialVideo?.url) setResource(stageVideo, productVideoSource(stageVideo, initialVideo).url!);
+    let stageVideo=container.querySelector<HTMLVideoElement>('[data-stage-video]');
+    let videoPoster=cover?.url;
     const videoBar=container.querySelector<HTMLElement>('[data-video-bar]');
     const colorPlaceholder=container.querySelector<HTMLElement>('[data-color-placeholder]');
     const galleryTools=container.querySelector<HTMLElement>('.wk-gallery-tools')!;
@@ -400,48 +398,77 @@ async function detail(root: HTMLElement, signal: AbortSignal, addToCart: AddToCa
       replayButton!.setAttribute('aria-label',stageVideo.ended?'重新播放视频':'播放视频');
     };
     const playVideo=(restart=true, fromUser=false)=>{
-      if(!stageVideo)return;
+      const player=stageVideo;
+      if(!player)return;
       const attempt=++videoPlayAttempt;videoNeedsPlay=false;
       if(fromUser&&soundWasBlocked){
         soundWasBlocked=false;
-        stageVideo.muted=false;
+        player.muted=false;
       }
-      if(restart)stageVideo.currentTime=0;
+      if(restart)player.currentTime=0;
       syncVideoReplay();
-      const stillActive=()=>!signal.aborted&&attempt===videoPlayAttempt&&!stageVideo.hidden;
-      void stageVideo.play().catch(async(error: DOMException)=>{
+      const stillActive=()=>!signal.aborted&&stageVideo===player&&attempt===videoPlayAttempt&&!player.hidden;
+      void player.play().catch(async(error: DOMException)=>{
         if(!stillActive())return;
-        if(error.name==='NotAllowedError'&&!stageVideo.muted){
+        if(error.name==='NotAllowedError'&&!player.muted){
           soundWasBlocked=true;
-          stageVideo.muted=true;
-          const started=await stageVideo.play().then(()=>true,()=>false);
+          player.muted=true;
+          const started=await player.play().then(()=>true,()=>false);
           if(started||!stillActive())return;
         }
         videoNeedsPlay=true;syncVideoReplay();
       });
     };
-    if(stageVideo)stageVideo.addEventListener('volumechange',()=>{if(!stageVideo.muted)soundWasBlocked=false;},{signal});
-    if (stageVideo) stageVideo.addEventListener('error', () => {
-      const asset = videos[videoIndex];
-      const resume = !stageVideo.hidden && (!stageVideo.paused || (stageVideo.autoplay && !stageVideo.played.length));
-      const position = stageVideo.currentTime;
-      if (!useOriginalVideo(stageVideo, asset)) return;
-      stageVideo.autoplay = resume;
-      if (position > 0) stageVideo.addEventListener('loadedmetadata', () => {
-        if (asset.url && resourceSource(stageVideo) === originalResource(asset.url)) stageVideo.currentTime = position;
-      }, {once:true, signal});
-      if (resume) playVideo(false);
-    }, {signal});
-    if(stageVideo&&replayLayer){
-      stageVideo.addEventListener('ended',syncVideoReplay,{signal});
-      stageVideo.addEventListener('playing',()=>{videoNeedsPlay=false;syncVideoReplay();},{signal});
-      stageVideo.addEventListener('pause',()=>{
-        videoNeedsPlay=stageVideo.paused&&!stageVideo.hidden&&stageVideo.readyState>=2;
-        syncVideoReplay();
-      },{signal});
-      replayButton!.addEventListener('click',()=>playVideo(stageVideo.ended,true),{signal});
-    }
-    if(stageVideo&&videoBar)bindMobileVideoBar(videoBar,stageVideo,restart=>playVideo(restart,true),signal);
+    let videoEvents: AbortController | undefined;
+    signal.addEventListener('abort',()=>videoEvents?.abort(),{once:true});
+    const attachVideo=(index: number)=>{
+      if(!stageVideo || !videos[index]?.url)return;
+      const player=productVideo(videos[index]);
+      videoIndex=index;
+      if(player===stageVideo)return;
+      videoEvents?.abort();
+      videoEvents=new AbortController();
+      const {signal}=videoEvents;
+      const previous=stageVideo;
+      const muted=previous.hasAttribute('src') && previous.muted;
+      releaseStream(previous);
+      player.className='wk-stage-video';
+      player.setAttribute('data-stage-video','');
+      player.controls=!mobile;
+      player.toggleAttribute('disablepictureinpicture',mobile);
+      player.toggleAttribute('disableremoteplayback',mobile);
+      player.hidden=false;
+      player.muted=muted;
+      player.autoplay=true;
+      if(player.currentTime>0)player.currentTime=0;
+      if(videoPoster)setResource(player,videoPoster,'poster');
+      else clearResource(player,'poster');
+      previous.replaceWith(player);
+      stageVideo=player;
+      player.addEventListener('volumechange',()=>{if(!player.muted)soundWasBlocked=false;},{signal});
+      player.addEventListener('error', () => {
+        const asset = videos[videoIndex];
+        const resume = !player.hidden && (!player.paused || (player.autoplay && !player.played.length));
+        const position = player.currentTime;
+        if (!useOriginalVideo(player, asset)) return;
+        player.autoplay = resume;
+        if (position > 0) player.addEventListener('loadedmetadata', () => {
+          if (asset.url && resourceSource(player) === originalResource(asset.url)) player.currentTime = position;
+        }, {once:true, signal});
+        if (resume) playVideo(false);
+      }, {signal});
+      if(replayLayer){
+        player.addEventListener('ended',syncVideoReplay,{signal});
+        player.addEventListener('playing',()=>{videoNeedsPlay=false;syncVideoReplay();},{signal});
+        player.addEventListener('pause',()=>{
+          videoNeedsPlay=player.paused&&!player.hidden&&player.readyState>=2;
+          syncVideoReplay();
+        },{signal});
+        replayButton!.addEventListener('click',()=>playVideo(player.ended,true),{signal});
+      }
+      if(videoBar)bindMobileVideoBar(videoBar,player,restart=>playVideo(restart,true),signal);
+    };
+    if(initialVideo)attachVideo(initialVideoIndex);
     const paint=()=>{if(configurable&&viewer?.model&&color) for(const material of viewer.model.materials){const pbr=material.pbrMetallicRoughness;pbr.baseColorTexture?.setTexture(null);pbr.setBaseColorFactor(color.hex);}};
     const viewerError=()=>{
       if(signal.aborted)return;
@@ -470,7 +497,11 @@ async function detail(root: HTMLElement, signal: AbortSignal, addToCart: AddToCa
       if(stageImage.hidden)galleryPhotos.hide();
       if(colorPlaceholder)colorPlaceholder.hidden=view!=='empty';
       galleryPhotos.updateStatus();
-      if(stageVideo){stageVideo.hidden=view!=='video';if(view!=='video'){videoPlayAttempt++;stageVideo.pause();}}
+      if(stageVideo){
+        stageVideo.hidden=view!=='video';
+        stageVideo.autoplay=!stageVideo.hidden;
+        if(stageVideo.hidden){videoPlayAttempt++;stageVideo.pause();}
+      }
       if(videoBar)videoBar.hidden=view!=='video';
       syncVideoReplay();
       mediaButtons.forEach(n=>{
@@ -490,7 +521,7 @@ async function detail(root: HTMLElement, signal: AbortSignal, addToCart: AddToCa
       const view=n.dataset.view as 'model'|'photo'|'video';
       const index=Number(n.dataset.mediaIndex);
       if(view==='photo')imageIndex=index;
-      if(view==='video'&&stageVideo&&(videoIndex!==index||!stageVideo.getAttribute('src'))){videoIndex=index;setResource(stageVideo,productVideoSource(stageVideo,videos[index]).url!);}
+      if(view==='video')attachVideo(index);
       selectView(view);
       if(view==='photo')void galleryPhotos.select(index);
       if(view==='video')playVideo(true,event.isTrusted);
@@ -512,9 +543,12 @@ async function detail(root: HTMLElement, signal: AbortSignal, addToCart: AddToCa
       const modelFallback=initialSelection&&(photos.length||videos.length)?undefined:modelButton;
       const defaultButton=keepModel&&modelButton?modelButton:firstMedia||modelFallback;
       const posterIndex=firstPhoto?Number(firstPhoto.dataset.mediaIndex):null;
-      const poster=posterIndex==null?null:photos[posterIndex].url;
-      if(stageVideo&&poster)setResource(stageVideo,poster,'poster');
-      if(stageVideo&&!poster)clearResource(stageVideo,'poster');
+      videoPoster=posterIndex==null?null:photos[posterIndex].url;
+      if(stageVideo&&videoPoster){
+        reserveResource(videoPoster);
+        setResource(stageVideo,videoPoster,'poster');
+      }
+      if(stageVideo&&!videoPoster)clearResource(stageVideo,'poster');
       galleryTools.hidden=!defaultButton&&!modelButton;
       if(defaultButton) defaultButton.click();
       else {
@@ -540,17 +574,24 @@ async function detail(root: HTMLElement, signal: AbortSignal, addToCart: AddToCa
       container.querySelector('[data-reset-view]')!.addEventListener('click',()=>{selectView('model');viewer.cameraOrbit=cameraOrbit;viewer.cameraTarget='auto auto auto';viewer.fieldOfView='auto';viewer.jumpCameraToGoal?.();},{signal});
       container.querySelector('[data-retry-viewer]')!.addEventListener('click',()=>{viewerFailed=false;failed!.hidden=true;loading!.hidden=false;openModel(true);},{signal});
     }
-    if(stageVideo)stageVideo.muted=false;
     if(previews) showColorMedia(true);
     else {
       selectView(videos.length?'video':!photos.length&&viewer?'model':'photo');
       if(!videos.length&&photos.length)void galleryPhotos.select(0);
       if(stageVideo)playVideo(false);
     }
-    const videosLoaded = preloadDetailVideos(stageVideo, videos, signal);
     if (viewer) {
-      void Promise.all([galleryPhotos.allLoaded, videosLoaded]).then(() => {
-        if (!viewerFailed) openModel();
+      const prepareViewer = () => {
+        if (!viewerFailed && !signal.aborted) openModel();
+      };
+      void galleryPhotos.allLoaded.then(() => {
+        const player=stageVideo;
+        if (signal.aborted) return;
+        if (!player || player.hidden || player.error || player.readyState>=HTMLMediaElement.HAVE_FUTURE_DATA) {
+          prepareViewer();
+          return;
+        }
+        for (const type of ['canplay','error','pause']) player.addEventListener(type,prepareViewer,{once:true,signal});
       });
     }
     const range=container.querySelector<HTMLInputElement>('[data-infill-range]');

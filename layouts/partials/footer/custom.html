@@ -5,6 +5,10 @@
 <script>
 (function() {
   if (window.aplayerInstance) return;
+  if (window.__isMobileUI?.()) {
+    document.getElementById('aplayer')?.remove();
+    return;
+  }
 
   var playlist = [
     {{- range $i, $track := .Site.Data.music.playlist }}
@@ -17,25 +21,6 @@
     }{{ if ne (add $i 1) (len $.Site.Data.music.playlist) }},{{ end }}
     {{- end }}
   ];
-  if (window.__isMobileUI?.()) {
-    document.getElementById('aplayer')?.remove();
-    var warmAudio;
-    window.__enableAudioPreload = function() {
-      var signal = window.__workshopScope.blogSignal;
-      if (signal.aborted || warmAudio || !playlist[0]?.url) return;
-      var audio = new Audio();
-      warmAudio = audio;
-      audio.preload = 'metadata';
-      audio.addEventListener('error', function() { if (warmAudio === audio) warmAudio = null; }, {once: true});
-      signal.addEventListener('abort', function() {
-        audio.removeAttribute('src');
-        audio.load();
-        warmAudio = null;
-      }, {once:true});
-      audio.src = playlist[0].url;
-    };
-    return;
-  }
   
   function initPlayer() {
     if (window.__workshopScope.blogSignal.aborted || window.aplayerInstance) return;

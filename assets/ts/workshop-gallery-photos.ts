@@ -25,6 +25,7 @@ export function bindGalleryPhotos(stage: HTMLImageElement, status: HTMLElement, 
       return active.ready;
     }
     const photo = new Image();
+    photo.crossOrigin = 'anonymous';
     photo.fetchPriority = priority;
     photo.decoding = 'async';
     const ready = readyResource(url).then(source => {
@@ -128,7 +129,9 @@ export function bindGalleryPhotos(stage: HTMLImageElement, status: HTMLElement, 
         }
         const source = await readyResource(url);
         if (!isCurrent()) return;
-        stage.src = source;
+        // The initial binding can finish during request(). Reassigning the same
+        // source interrupts decode() on an already visible image.
+        if (stage.getAttribute('src') !== source) stage.src = source;
       }
       pending = false;
       updateStatus();

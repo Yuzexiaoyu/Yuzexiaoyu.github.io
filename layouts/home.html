@@ -11,6 +11,17 @@
 {{ end }}
 
 {{ define "main" }}
+    {{- /* Inert until the visible home covers are ready. The normal media rewrite
+          also rewrites these URLs when the site is published. */ -}}
+    {{- if and (eq (.Site.Params.workshop.dataSource | default "static") "static") (fileExists "static/workshop/catalog.json") }}
+        {{- $snapshot := readFile "static/workshop/catalog.json" | transform.Unmarshal -}}
+        <template data-workshop-covers>
+            {{- range partial "workshop/catalog-leads.html" (dict "entries" $snapshot.entries "hidden" (.Site.Params.workshop.hiddenCatalogEntries | default slice)) }}
+                {{- range first 1 .images }}<img src="{{ (strings.TrimPrefix "/" .url) | absURL }}" alt="">{{ end -}}
+            {{- end }}
+            {{- with .Site.GetPage "/page/expedition-33" }}<img src="{{ .Params.cover | absURL }}" alt="">{{ end -}}
+        </template>
+    {{- end }}
     {{- $pages := partial "home/pages.html" . -}}
     {{- $pageSize := .Site.Params.pagination.pagerSize | default 4 -}}
     {{- $totalPages := math.Ceil (div (len $pages) (float $pageSize)) -}}

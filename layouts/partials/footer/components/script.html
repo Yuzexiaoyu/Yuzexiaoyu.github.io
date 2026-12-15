@@ -248,7 +248,7 @@ function __warmVideo(url) {
 }
 
 window.__warmNextBookshelfVideo = function() {
-  if (window.__workshopScope.blogSignal.aborted || !window.__pagePreload?.allowed() || window.__bookshelfIntroActive) return;
+  if (skipBookshelfIntro() || window.__workshopScope.blogSignal.aborted || !window.__pagePreload?.allowed() || window.__bookshelfIntroActive) return;
   var url = __pickNextBookshelfAnim();
   if (url) return __warmVideo(url);
 };
@@ -603,20 +603,13 @@ document.addEventListener('DOMContentLoaded', function() {
   if (swup) return;
 
   swup = new Swup({
-    resolveUrl: function(href) {
-      var url = new URL(href, location.href);
-      if (url.pathname === '/prints/detail/' && url.searchParams.has('id')) {
-        return url.pathname + '?id=' + encodeURIComponent(url.searchParams.get('id'));
-      }
-      return url.pathname + url.search;
-    },
     containers: ['body'],
     animationSelector: 'body',   // 抑制 "[swup] No elements found" 警告；animationDuration=0 已关闭动画
     animationDuration: 0,
     plugins: typeof SwupPreloadPlugin === 'function' ? [
       new SwupPreloadPlugin({
         throttle: 4,
-        preloadInitialPage: !!window.__pagePreload?.allowed() && !document.querySelector('.home-article-list, [data-workshop="catalog"]'),
+        preloadInitialPage: !!window.__pagePreload?.allowed() && !document.querySelector('.home-article-list, [data-workshop="catalog"], [data-workshop="detail"]'),
       })
     ] : []
   });

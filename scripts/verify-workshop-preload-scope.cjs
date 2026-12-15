@@ -48,7 +48,9 @@ for (const device of ['Desktop Chrome', 'Pixel 7']) {
     try {
       await page.route('**/p/**?scope-check=*', route => { pending.push(route); });
       await page.goto(base + '/');
-      await page.waitForFunction(() => window.__warmVideoEl?.currentSrc && window.swup.cache.has('/prints/'));
+      await page.waitForFunction(() => window.swup?.cache.has('/prints/') && (window.__isMobileUI()
+        ? performance.getEntriesByType('resource').some(r => r.name.includes('/novel/covers/'))
+        : window.__warmVideoEl?.currentSrc));
       const dispatched = page.waitForRequest(r => r.url().endsWith('scope-check=3'));
       await page.evaluate(() => {
         window.shelfVideo = window.__warmVideoEl;
@@ -61,7 +63,8 @@ for (const device of ['Desktop Chrome', 'Pixel 7']) {
       await page.locator('[data-workshop-item]').first().waitFor();
       await page.evaluate(() => window.oldPreloads);
       assert.equal(pending.length, 4);
-      assert.ok(await page.evaluate(() => !window.shelfVideo.hasAttribute('src') && !window.__warmVideoEl));
+      assert.ok(await page.evaluate(() => !window.__warmVideoEl && (window.__isMobileUI()
+        ? !window.shelfVideo : !window.shelfVideo.hasAttribute('src'))));
       if (device === 'Desktop Chrome') assert.equal(await page.evaluate(() => window.aplayerInstance.audio.hasAttribute('src')), false);
       assert.deepEqual(errors, []);
     } finally {

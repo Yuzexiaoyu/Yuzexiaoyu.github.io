@@ -3,7 +3,7 @@
 {{- $dataSource := .Site.Params.workshop.dataSource | default "static" -}}
 {{ if eq .Layout "print-catalog" }}
   {{ with .Site.GetPage "/page/expedition-33" }}
-    <link rel="preload" as="image" href="{{ .Params.cover | absURL }}" fetchpriority="high">
+    <link rel="preload" as="image" crossorigin="anonymous" href="{{ .Params.cover | absURL }}" fetchpriority="high">
   {{ end }}
 {{ end }}
 <script>{{ $topic.Content | safeJS }}</script>
@@ -79,8 +79,9 @@
     if (signal.aborted || !window.__pagePreload?.allowed()) return Promise.resolve();
     if (!window.__workshopWarmPromise) {
       window.__workshopScope.priority = true;
+      var batch = window.WorkshopTopic.startCatalogPreload();
       window.__workshopWarmPromise = prepare('/prints/').then(function(){
-        return window.WorkshopApp.preload(dataSource);
+        return window.WorkshopApp.preload(dataSource, batch);
       }).finally(function(){
         window.__workshopWarmPromise = null;
         window.__workshopScope.priority = false;

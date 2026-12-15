@@ -1,0 +1,3 @@
+{{- /* The home preload list and the static catalog must select the same cards. */ -}}
+{{- $published := where (where .entries "status" "published") "topic_only" "ne" true -}}
+{{- return first 2 (where $published "id" "not in" .hidden) -}}

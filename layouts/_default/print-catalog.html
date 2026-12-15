@@ -28,12 +28,11 @@
     <div class="wk-grid" data-catalog-grid aria-live="polite">
       <div data-catalog-entries>
         {{ with $snapshot.entries }}
-          {{ $published := where (where . "status" "published") "topic_only" "ne" true }}
-          {{ range $index, $_ := first 2 (where $published "id" "not in" $hiddenEntries) }}
+          {{ range $index, $_ := partial "workshop/catalog-leads.html" (dict "entries" . "hidden" $hiddenEntries) }}
               <a class="wk-card" data-catalog-lead data-catalog-id="{{ .id }}" href="{{ "prints/detail/" | relURL }}?id={{ .id | urlquery }}" style="--card-index:{{ $index }}">
                 <div class="wk-card-image">
                   {{ range first 1 .images }}
-                    <img src="{{ (strings.TrimPrefix "/" .url) | absURL }}" alt="" loading="{{ if eq $index 0 }}eager{{ else }}lazy{{ end }}" fetchpriority="{{ if eq $index 0 }}high{{ else }}low{{ end }}" decoding="async">
+                    <img crossorigin="anonymous" src="{{ (strings.TrimPrefix "/" .url) | absURL }}" alt="" loading="{{ if eq $index 0 }}eager{{ else }}lazy{{ end }}" fetchpriority="{{ if eq $index 0 }}high{{ else }}low{{ end }}" decoding="async">
                   {{ end }}
                   {{ if .is_demo }}<span class="wk-badge">演示内容</span>{{ end }}
                 </div>
@@ -46,7 +45,7 @@
       {{ with .Site.GetPage "/page/expedition-33" }}
         {{ $background := resources.Get .Params.background | fingerprint }}
         <a class="wk-card wk-topic-card" data-catalog-topic href="{{ .RelPermalink }}" data-topic-background="{{ $background.RelPermalink }}">
-          <div class="wk-card-image"><img src="{{ .Params.cover | absURL }}" width="500" height="400" alt="" loading="eager" fetchpriority="high" decoding="async"></div>
+          <div class="wk-card-image"><img crossorigin="anonymous" src="{{ .Params.cover | absURL }}" width="500" height="400" alt="" loading="eager" fetchpriority="high" decoding="async"></div>
           <div class="wk-card-info"><h2>{{ .Title }}</h2></div>
           {{ partial "workshop/expedition-music.html" . }}
         </a>

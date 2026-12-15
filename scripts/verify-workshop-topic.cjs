@@ -421,9 +421,9 @@ test('topic cards and details stay over the animated wallpaper on desktop and mo
   }
 });
 
-for (const [name, device, effectiveType, limit] of [
-  ['desktop', devices['Desktop Chrome'], '4g', 2],
-  ['mobile', devices['Pixel 7'], '3g', 1],
+for (const [name, device, effectiveType] of [
+  ['desktop', devices['Desktop Chrome'], '4g'],
+  ['mobile', devices['Pixel 7'], '3g'],
 ]) {
   test(`${name} item detail automatically loads every color photo behind the visible cover`, async () => {
     const page = await browser.newPage(device);
@@ -432,6 +432,9 @@ for (const [name, device, effectiveType, limit] of [
     const held = new Promise(resolve => { release = resolve; });
     try {
       await page.addInitScript(type => Object.defineProperty(navigator.connection,'effectiveType',{get:()=>type}), effectiveType);
+      // Isolate the gallery's two slots from the six-slot workshop queue on
+      // both pages. The full-preload tests exercise the queues together.
+      await page.route('**/js/swup-preload.min.*.js', route => route.abort());
       const visits = [];
       page.on('request', request => { if (request.resourceType() === 'image') visits.push(new URL(request.url()).pathname); });
       await page.goto(base+'/prints/');
@@ -477,7 +480,7 @@ for (const [name, device, effectiveType, limit] of [
       await Promise.all([waitForBackground, page.goto(detail.href, {waitUntil:'domcontentloaded'})]);
       await visiblePhoto(page.locator('[data-workshop="detail"]'),first);
       assert.equal(await page.locator('[data-add-cart]').isEnabled(), true);
-      assert.ok(peakWhileHeld >= 1 && peakWhileHeld <= limit, `unexpected gallery concurrency: ${peakWhileHeld}`);
+      assert.ok(peakWhileHeld >= 1 && peakWhileHeld <= 2, `unexpected gallery concurrency: ${peakWhileHeld}`);
       const finished = Promise.all([...gallery].filter(path => !completed.has(path)).map(path =>
         page.waitForEvent('requestfinished', {predicate:request => new URL(request.url()).pathname === path, timeout:10000})));
       release();
@@ -550,10 +553,11 @@ for (const device of ['Desktop Chrome', 'Pixel 7']) {
   for (const fromHome of [false, true]) {
     test(`${device} requests both catalog covers before warming expedition item covers (${fromHome ? 'Swup' : 'direct'})`, async () => {
       const page = await browser.newPage({...devices[device], reducedMotion:'reduce'});
-      const requests = [];
-      page.on('request', request => {
-        if (request.resourceType() === 'image') requests.push(new URL(request.url()).pathname);
-      });
+      // Count HTTP transfers, including fetch() preloads, without counting a
+      // memory-cache hit or a decoded Blob as another download.
+      const transfers = covers => page.evaluate(paths => performance.getEntriesByType('resource')
+        .filter(entry => entry.transferSize > 0)
+        .map(entry => new URL(entry.name).pathname).filter(path => paths.includes(path)), covers);
       try {
         const snapshot = await (await page.request.get(base + '/workshop/catalog.json')).json();
         const itemCovers = snapshot.entries.filter(entry => entry.topic === 'expedition-33' && entry.status === 'published')
@@ -561,12 +565,8 @@ for (const device of ['Desktop Chrome', 'Pixel 7']) {
         assert.equal(itemCovers.length, 2);
         const topicCover = '/prints/expedition-33/key-art-cover.webp';
         if (fromHome) {
-          // Keep the homepage's idle queue out of the cold Swup entry.
-          await page.addInitScript(() => Object.defineProperty(navigator.connection, 'effectiveType',
-            {get: () => location.pathname === '/' ? '3g' : '4g'}));
           await page.goto(base + '/');
-          await page.waitForFunction(() => !!window.swup);
-          assert.deepEqual(requests.filter(url => [topicCover, ...itemCovers].includes(url)), []);
+          await page.waitForFunction(() => window.swupReady && window.__workshopScope.catalogImagesReady);
           await page.evaluate(() => window.swup.navigate('/prints/'));
         } else {
           await page.goto(base + '/prints/');
@@ -574,7 +574,7 @@ for (const device of ['Desktop Chrome', 'Pixel 7']) {
         const item = page.locator('[data-catalog-entries] [data-workshop-item] img').first();
         const itemCover = await item.evaluate(async image => {
           await image.decode();
-          return new URL(image.currentSrc).pathname;
+          return new URL(window.__workshopResourceOriginals.get(image.currentSrc) ?? image.currentSrc).pathname;
         });
         await page.waitForFunction(covers => {
           const loaded = new Set(performance.getEntriesByType('resource').map(entry => new URL(entry.name).pathname));
@@ -582,7 +582,7 @@ for (const device of ['Desktop Chrome', 'Pixel 7']) {
         }, itemCovers);
         const firstCovers = [topicCover, itemCover].sort();
         const allCovers = [...firstCovers, ...itemCovers];
-        const order = requests.filter(url => allCovers.includes(url));
+        const order = await transfers(allCovers);
         assert.deepEqual(order.slice(0, 2).sort(), firstCovers);
         assert.deepEqual(order.slice(2).sort(), [...itemCovers].sort());
 
@@ -592,9 +592,9 @@ for (const device of ['Desktop Chrome', 'Pixel 7']) {
         await topicItems.first().waitFor();
         assert.deepEqual(await topicItems.evaluateAll(async images => Promise.all(images.slice(0, 2).map(async image => {
           await image.decode();
-          return new URL(image.currentSrc).pathname;
+          return new URL(window.__workshopResourceOriginals.get(image.currentSrc) ?? image.currentSrc).pathname;
         }))), itemCovers);
-        assert.deepEqual(requests.filter(url => allCovers.includes(url)), order);
+        assert.deepEqual(await transfers(allCovers), order);
       } finally { await page.close(); }
     });
   }
@@ -754,7 +754,7 @@ test('the workshop topic is usable while its catalog and bundle requests are sti
   } finally { releaseLeftCover(); releaseRightCover(); release(); await page.close(); }
 });
 
-test('the catalog lead keeps its card and cover when priced; item video waits for a click', async () => {
+test('the catalog lead keeps its card and cover when priced and reuses the product stream on click', async () => {
   const page = await browser.newPage(devices['Pixel 7']);
   let releaseCatalog;
   const held = new Promise(resolve => { releaseCatalog = resolve; });
@@ -764,7 +764,7 @@ test('the catalog lead keeps its card and cover when priced; item video waits fo
     await page.addInitScript(()=>{
       Object.defineProperty(navigator.connection,'effectiveType',{get:()=> '4g'});
     });
-    page.on('request',request=>{if(isItemVideo(request)) media.push(request.url());});
+    page.on('request',request=>{if(isItemVideo(request)) media.push({url:request.url(),kind:request.resourceType()});});
     await page.route('**/workshop/catalog.json',async route=>{
       await held;
       await route.continue().catch(()=>{});
@@ -785,11 +785,13 @@ test('the catalog lead keeps its card and cover when priced; item video waits fo
     const detail = await item.evaluate(card=>card.pathname+card.search);
     await item.focus();
     await page.waitForFunction(href=>window.swup.cache.has(href),detail);
-    assert.deepEqual(media,[]);
-
-    await Promise.all([page.waitForRequest(isItemVideo),item.tap()]);
+    await page.waitForFunction(()=>window.__workshopPreloadStatus?.complete);
+    await page.evaluate(()=>{window.firstPlayer=[...window.__workshopStreams.values()].find(el=>el instanceof HTMLVideoElement);});
+    await item.tap();
     await page.waitForFunction(()=>document.querySelector('[data-stage-video]')?.readyState >= 2);
-    assert.deepEqual([...new Set(media)], [await page.locator('[data-stage-video]').evaluate(video=>video.currentSrc)]);
+    assert.ok(await page.locator('[data-stage-video]').evaluate(video=>video===window.firstPlayer));
+    assert.ok(media.every(request=>request.kind==='media'));
+    assert.deepEqual([...new Set(media.map(request=>request.url))], [await page.locator('[data-stage-video]').evaluate(video=>video.currentSrc)]);
   } finally {releaseCatalog();await page.close();}
 });
 
@@ -835,7 +837,7 @@ test('a failed AV1 click preload hands its H.264 fallback to the detail player',
         buttons:document.querySelectorAll('[data-view="video"]').length};
     });
     assert.equal(result.urls.length, 2);
-    assert.equal(result.urls[0], unavailable);
+    assert.equal(new URL(result.urls[0],base).pathname, unavailable);
     assert.match(result.urls[1], /\.mp4$/);
     assert.equal(result.reused, true);
     assert.equal(result.buttons, 1);

@@ -52,7 +52,7 @@ export function bindWorkshopContact(root: HTMLElement, signal: AbortSignal): Ope
 
   return (list, settings) => {
     text.value = list;
-    qr.innerHTML = settings.qq_image ? `<img class="wk-contact-qr" ${resourceAttribute(settings.qq_image.url)} alt="店主 QQ 联系二维码">` : '';
+    qr.innerHTML = settings.qq_image ? `<img class="wk-contact-qr" crossorigin="anonymous" ${resourceAttribute(settings.qq_image.url)} alt="店主 QQ 联系二维码">` : '';
     bindResources(qr);
     setStatus(feedback, '');
     if (!dialog.open) dialog.showModal();

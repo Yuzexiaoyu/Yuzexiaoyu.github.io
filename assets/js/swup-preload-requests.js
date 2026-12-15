@@ -1,32 +1,64 @@
 (() => {
+  const detailPath = '/prints/detail/';
+  // This deferred script runs before DOMContentLoaded mounts the selected item.
+  // Keep a pristine copy on direct entry, never a rendered gallery or cart.
+  let initialDetail = location.pathname === detailPath && document.querySelector('[data-workshop="detail"]')
+    ? '<!doctype html>' + document.documentElement.outerHTML : null;
+
   // Swup's link preloads use absolute hrefs. Navigation looks up pathname + search.
   function requestKey(href) {
     const url = new URL(href, document.baseURI);
     if (url.origin === location.origin && url.protocol === location.protocol) {
-      if (url.pathname === '/prints/detail/' && url.searchParams.has('id')) {
-        return url.pathname + '?id=' + encodeURIComponent(url.searchParams.get('id'));
-      }
+      if (url.pathname === detailPath) return detailPath;
       return url.pathname + url.search;
     }
     return href;
   }
 
+  // Swup treats a different response URL as a redirect. Only the HTML is shared.
+  function detailPage(page, href) {
+    if (!page || requestKey(page.url) !== detailPath) return page;
+    const url = new URL(href, document.baseURI);
+    return {...page, url: url.pathname + url.search};
+  }
+
   class PendingPages extends Map {
     has(href) { return super.has(requestKey(href)); }
-    get(href) { return super.get(requestKey(href)); }
+    get(href) {
+      const key = requestKey(href);
+      const pending = super.get(key);
+      return pending && key === detailPath ? pending.then(page => detailPage(page, href)) : pending;
+    }
     set(href, request) { return super.set(requestKey(href), request); }
     delete(href) { return super.delete(requestKey(href)); }
+
+    shareDetail(request) {
+      // Preloads may consume the navigation, but only the visit handles its errors.
+      const shared = Promise.resolve(request).catch(() => undefined).finally(() => {
+        if (super.get(detailPath) === shared) super.delete(detailPath);
+      });
+      super.set(detailPath, shared);
+    }
   }
 
   window.SwupPreloadPlugin = class extends window.SwupPreloadPlugin {
     constructor(options) {
       super(options);
       this.preloadPromises = new PendingPages();
-      this.onPageLoad = (visit, args, load) => {
-        const pending = this.preloadPromises.get(visit.to.url);
-        if (!pending) return load(visit, args);
-        // The vendor resolves a failed preload with no page. Retry the actual navigation.
-        return pending.then(page => page ?? load(visit, args));
+      this.onPageLoad = async (visit, args, load) => {
+        const href = visit.to.url;
+        const pending = this.preloadPromises.get(href);
+        if (pending) {
+          const page = await pending;
+          if (page) return page;
+          // The plugin clears the failed preload as it resolves. A concurrent
+          // click or the queue may already have registered its replacement.
+          const retry = this.preloadPromises.get(href);
+          if (retry) return (await retry) ?? load(visit, args);
+        }
+        const request = load(visit, args);
+        if (requestKey(href) === detailPath && !args.cache) this.preloadPromises.shareDetail(request);
+        return request;
       };
     }
 
@@ -47,6 +79,17 @@
     }
 
     mount() {
+      // Cache.resolve is local to the page store. Swup.resolveUrl must still
+      // distinguish visits and history entries for every product and selection.
+      const cache = this.swup.cache;
+      const {resolve, get} = cache;
+      cache.resolve = href => requestKey(href) === detailPath ? detailPath : resolve.call(cache, href);
+      cache.get = href => detailPage(get.call(cache, href), href);
+      this.handlersToUnregister.push(() => { cache.resolve = resolve; cache.get = get; });
+      if (initialDetail) {
+        cache.set(detailPath, {html: initialDetail});
+        initialDetail = null;
+      }
       // Swup 4.8 caches response bodies for some HTTP errors, including 503.
       this.replace('fetch:request', async (visit, args, send) => {
         const scope = window.__workshopScope;
@@ -56,7 +99,8 @@
           args.options.signal = AbortSignal.any ? AbortSignal.any([args.options.signal, blog]) : blog;
         }
         const response = await send(visit, args);
-        if (!response.ok && visit !== this.swup.visit && this.preloadPromises.has(args.url)) {
+        if (!response.ok && (requestKey(args.url) === detailPath ||
+            (visit !== this.swup.visit && this.preloadPromises.has(args.url)))) {
           throw new Error(`Page preload failed (HTTP ${response.status})`);
         }
         return response;
