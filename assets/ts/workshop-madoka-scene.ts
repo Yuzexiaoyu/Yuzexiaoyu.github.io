@@ -1,17 +1,23 @@
 function relayScenePointer(frame: HTMLIFrameElement, signal: AbortSignal) {
-  const target = frame.contentWindow;
-  if (!target || signal.aborted) return;
   const {port1, port2} = new MessageChannel();
-  // The target is an opaque-origin sandbox, so the port is transferred to this exact
-  // frame rather than addressed by origin. The scene validates which parent sent it.
-  target.postMessage('madoka-scene-input-v1', '*', [port2]);
+  // Keep only the last hover and a bounded gesture history while the scene
+  // decodes. Transferring the port to about:blank would lose the first input.
+  let attached = false;
+  const queue: unknown[][] = [];
+  const post = (data: unknown[]) => {
+    if (attached) return port1.postMessage(data);
+    if (data[0] === 'leave') queue.length = 0;
+    if (data[0] === 'pointermove' && queue.at(-1)?.[0] === 'pointermove') queue.pop();
+    if (queue.length >= 16) queue.shift();
+    queue.push(data);
+  };
   let move: PointerEvent | undefined;
   let raf = 0;
   const limit = (v: number) => Math.max(0, Math.min(1, v));
   const send = (event: PointerEvent) => {
     const bounds = frame.getBoundingClientRect();
     if (!bounds.width || !bounds.height || !event.isTrusted || !event.isPrimary) return;
-    port1.postMessage([event.type,
+    post([event.type,
       limit((event.clientX - bounds.left) / bounds.width),
       limit((event.clientY - bounds.top) / bounds.height),
       event.pointerId, event.pointerType, event.button, event.buttons]);
@@ -32,27 +38,46 @@ function relayScenePointer(frame: HTMLIFrameElement, signal: AbortSignal) {
   for (const kind of ['pointerdown', 'pointerup', 'pointercancel'] as const) {
     window.addEventListener(kind, event => { flush(); send(event); }, options);
   }
-  const leave = () => { flush(); port1.postMessage(['leave']); };
+  const leave = () => { flush(); post(['leave']); };
   document.documentElement.addEventListener('pointerleave', leave, {passive:true, signal});
   window.addEventListener('blur', leave, {passive:true, signal});
   signal.addEventListener('abort', () => {
     if (raf) cancelAnimationFrame(raf);
     move = undefined;
     port1.close();
+    if (!attached) port2.close();
   }, {once:true});
+  return () => {
+    frame.contentWindow?.postMessage('madoka-scene-input-v1', '*', [port2]);
+    attached = true;
+    for (const data of queue) port1.postMessage(data);
+    queue.length = 0;
+  };
 }
 
 // Resolve only once the actual scene has painted, not merely when the HTML response arrives.
-export function renderMadokaScene(frame: HTMLIFrameElement, url: string, signal: AbortSignal): Promise<boolean> {
-  if (signal.aborted || !frame.isConnected) return Promise.resolve(false);
+export async function renderMadokaScene(frame: HTMLIFrameElement, source: Promise<string | null>, signal: AbortSignal): Promise<boolean> {
+  if (signal.aborted || !frame.isConnected) return false;
+  frame.classList.remove('is-ready');
+  const input = new AbortController();
+  signal.addEventListener('abort', () => input.abort(), {once:true});
+  const connect = relayScenePointer(frame, input.signal);
+  const url = await source;
+  if (!url || signal.aborted || !frame.isConnected) {
+    input.abort();
+    return false;
+  }
   return new Promise(resolve => {
     const done = (ready: boolean) => {
       clearTimeout(watchdog);
       window.removeEventListener('message', onScene);
       signal.removeEventListener('abort', onAbort);
       frame.classList.toggle('is-ready', ready);
-      if (ready) relayScenePointer(frame, signal);
-      else frame.removeAttribute('src');
+      if (ready) connect();
+      else {
+        input.abort();
+        frame.removeAttribute('src');
+      }
       resolve(ready);
     };
     const onAbort = () => done(false);
@@ -64,7 +89,6 @@ export function renderMadokaScene(frame: HTMLIFrameElement, url: string, signal:
     const watchdog = window.setTimeout(onAbort, 30000);
     window.addEventListener('message', onScene);
     signal.addEventListener('abort', onAbort, {once:true});
-    frame.classList.remove('is-ready');
     frame.src = url;
   });
 }

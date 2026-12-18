@@ -37,6 +37,7 @@ export function initMobileBackground(): void {
   function draw(now:number) {
     raf=0;
     if (document.hidden || introCovering) { last=0; return; }
+    if ((window as any).__madokaCoversWarp) { last=0; raf=requestAnimationFrame(draw); return; }
     const dt=last?Math.min((now-last)/(1000/60),3):2; last=now;
     if (Math.abs(speed-targetSpeed)>.1) {
       const lerp = speed < targetSpeed ? .3 : .015;

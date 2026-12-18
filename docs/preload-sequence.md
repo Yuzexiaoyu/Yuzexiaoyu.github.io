@@ -1,6 +1,6 @@
 **当前预加载顺序｜2026-12-18**
 
-[已核实] 网站主页封面 → 工坊脚本、目录、主页 HTML 和两张封面并行加载 → 补齐工坊主页图片 → 启动《Lumière》音频流 → 专题商品封面 → 共享详情页及其余工坊资源 → 网站其他内容。[E1、E2] 全部专题入口（33 与 Madoka）共用同一队列：目录 HTML 解析出所有专题卡片并写入 Swup 缓存；Madoka 加载页在目录关键封面完成后预热，4.23 MB 背景仍只在进入专题后下载。[E2、E6]
+[已核实] 网站主页封面 → 工坊脚本、目录、主页 HTML 和两张封面并行加载 → 补齐工坊主页图片 → 启动《Lumière》音频流 → 专题商品封面 → 共享详情页及其余工坊资源 → 网站其他内容。[E1、E2] 全部专题入口（33 与 Madoka）共用同一队列：目录 HTML 解析出所有专题卡片并写入 Swup 缓存；Madoka 加载页在目录关键封面完成后预热，约 5.1 MB 的 背景仍只在进入专题后下载。[E2、E6]
 
 ```mermaid
 sequenceDiagram
@@ -48,11 +48,11 @@ sequenceDiagram
     H->>O: 文章、菜单和书封入队，只有桌面端预热书架动画和博客音频
 ```
 
-[已核实] 进入 Madoka 专题时只先下载背景字节；加载页在沙箱 iframe 中播放并撕开，露出随专题 HTML 预缓存的 1600×900 静帧。加载页隐藏后才启动背景场景 iframe，场景首帧就绪后淡入并接管指针。加载页的三张纹理处理放在 Blob Worker，撕开使用内置 Canvas 2D 路径，不在动画期间初始化额外 WebGL 着色器。背景失败时保留静帧并显示提示。33 的背景仍在进入时直接加载，不显示静态备用图。[E6]
+[已核实] 工坊目录预热小圆加载页后，支持原子移动的浏览器会在隐藏的沙箱中准备第一帧并暂停。进入专题时复用这个沙箱，动态背景同时开始下载和初始化。背景画好第一帧并接通指针后，加载动画可以撕开。弱网超时或背景失败时显示静帧。33 号远征队仍直接加载背景，移动端保留低画质，两套专题动画都跟随浏览器刷新。[E6]
 
 [已核实] 3G 允许预热；同一视频只选设备会播放的版本。后台、离线暂停新任务，导航保留共享资源。[E1、E2、E3]
 
-专项检查覆盖配乐和商品的预热顺序、专题进入后才下载动画、延迟背景加载不阻塞商品卡片，以及离开再进入时的缓存复用。Madoka 另有加载页与背景分离检查：首页与目录关键封面完成前不请求加载页、背景或静帧，加载页播放期间背景 iframe 不启动，背景失败保留静帧并提示。桌面及手机共用同一份背景 HTML；33 不使用静态备用图，Madoka 静帧仅用于加载页撕开后的过渡。[E2、E4、E6]
+专项检查覆盖配乐、商品预热顺序、专题进入时的下载，以及返回目录再进入时的缓存复用。小圆专题额外检查待机帧复用、加载期间的指针输入、撕幕透视、失败恢复与离开时清理。[E2、E4、E6]
 
 [已核实] 部署脚本同步改写 `workshop-media-base` 与公开目录；共享资源按该基址统一 CDN 请求和缓存键，本地构建仍走本地资源。[E3、E5]
 
@@ -62,6 +62,6 @@ sequenceDiagram
 - 流式复用：[原生媒体缓存](/D:/Yuzexiaoyu.space/assets/ts/workshop-streaming.ts)
 - E4：[预加载检查](../scripts/verify-workshop-full-preload.cjs)、[移动端检查](../scripts/verify-mobile-preload.cjs)、[专题检查](../scripts/verify-workshop-topic.cjs)
 - E5：[部署地址改写](/D:/Yuzexiaoyu.space/scripts/replace-media-links.py)
-- E6：[Madoka 专题检查](../scripts/verify-workshop-madoka.cjs)、[加载页](/D:/Yuzexiaoyu.space/assets/prints/madoka/Carrousel-Compact.html)、[背景场景](/D:/Yuzexiaoyu.space/assets/prints/madoka/Requiem-Luna-IV-4K-Compact.html)
+- E6：[小圆专题检查](../scripts/verify-workshop-madoka.cjs)、[加载页](../assets/prints/madoka/Carrousel-Compact.html)、[背景场景](../assets/prints/madoka/Requiem-Luna-IV-4K-Compact.html)
 
 [未验证] 真机 Safari 与生产端到端导航；本地 CDN 用例通过路由提供测试数据。部署后按项目约定不做人工作业核验。

@@ -71,8 +71,8 @@
     if (window.WorkshopIntro) window.WorkshopIntro.enter(root);
     runApp(root, kind === 'catalog' || kind === 'topic' ? '/prints/' : null);
   };
-  window.__destroyWorkshop = function(){
-    window.WorkshopTopic.destroy();
+  window.__destroyWorkshop = function(next){
+    window.WorkshopTopic.destroy(next);
     if(window.WorkshopApp)window.WorkshopApp.destroy();
   };
   window.__warmWorkshop = function(signal){

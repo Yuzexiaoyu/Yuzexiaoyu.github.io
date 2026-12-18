@@ -541,7 +541,7 @@ test('Dusk downloads only on first topic entry and is reused without keeping a f
         assert.match(cached, /^blob:/);
       }
       const frame = await page.locator(frameSelector).elementHandle();
-      assert.equal(await frame.getAttribute('src'), cached + '#quality=low&fps=30');
+      assert.equal(await frame.getAttribute('src'), cached + '#quality=low');
       assert.deepEqual(requests, [sourcePath]);
       await page.waitForFunction(() => {
         const music = document.querySelector('[data-topic-music]');

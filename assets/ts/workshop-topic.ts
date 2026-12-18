@@ -1,7 +1,7 @@
 import {bindTopicMusic, primeTopicMusic} from './workshop-topic-music';
 import {canPreload} from './preload-policy';
 import {originalResource, warmResource} from './workshop-resources';
-import {packedSceneType, playTopicIntro, warmTopicIntro} from './workshop-topic-intro';
+import {packedSceneType, playTopicIntro, prepareTopicIntro, discardTopicIntro} from './workshop-topic-intro';
 import {renderMadokaScene} from './workshop-madoka-scene';
 
 let mounted: HTMLElement | null = null;
@@ -78,7 +78,7 @@ function prepareCatalog(root: HTMLElement) {
   const introCards = [...cards].filter(card => card.dataset.topicIntroPreload);
   if (introCards.length) afterCatalogCovers(root, signal, () => {
     for (const card of introCards) {
-      void warmTopicIntro(card.dataset.topicIntroPreload!, 'low').catch(() => {});
+      void prepareTopicIntro(card.dataset.topicIntroPreload!, signal, 'low').catch(() => {});
       warmTopicPage(card);
     }
   });
@@ -87,7 +87,7 @@ function prepareCatalog(root: HTMLElement) {
     const onIntent = () => {
       if (!canPreload()) return;
       const intro = card.dataset.topicIntroPreload;
-      if (intro) void warmTopicIntro(intro).catch(() => {});
+      if (intro) void prepareTopicIntro(intro, signal, 'high').catch(() => {});
       if (intro || (window as any).__workshopScope.catalogImagesReady) warmTopicPage(card);
     };
     const intents = ['pointerenter', 'focusin', 'touchstart'];
@@ -98,7 +98,8 @@ function prepareCatalog(root: HTMLElement) {
   }
 }
 
-function destroy() {
+function destroy(next = '') {
+  if (!/^\/prints\/madoka\/?(?:[?#]|$)/.test(next)) discardTopicIntro();
   controller?.abort();
   mounted?.querySelector('iframe[data-topic-background]')?.removeAttribute('src');
   controller = undefined;
@@ -109,7 +110,7 @@ function destroy() {
 
 function mount(root: HTMLElement) {
   if (mounted === root) return;
-  destroy();
+  destroy(location.pathname);
   mounted = root;
   controller = new AbortController();
   const {signal} = controller;
@@ -128,32 +129,30 @@ function mount(root: HTMLElement) {
   // Heavy scene files are never downloaded speculatively. Leaving the topic cancels the mount.
   const active = () => !signal.aborted && frame.isConnected;
   const options = frame.dataset.topicEncoding === 'windows-1252' ? {type:packedSceneType, signal} : undefined;
-  let background: Promise<string | null> | undefined;
-  const requestBackground = () => background ??= warmResource(source, options)
+  const background = warmResource(source, options)
     .catch(() => active() ? warmResource(source, options) : null)
     .catch(() => null);
   const intro = root.querySelector<HTMLIFrameElement>('iframe[data-topic-intro]');
   if (intro) {
+    // The opaque topic covers the blog's star field for the entire visit.
+    (window as any).__madokaCoversWarp = true;
+    signal.addEventListener('abort', () => { delete (window as any).__madokaCoversWarp; }, {once:true});
     // A full-page back/forward visit remounts the intro as well as a Swup visit.
-    window.addEventListener('pagehide', destroy, {signal, once: true});
-    // Download the background bytes while the loader plays, but keep its scene
-    // paused until the loader is gone. Its shader compilation and large texture
-    // uploads would otherwise stall the loader's animation.
-    const onIntroMounted = () => { if (active()) void requestBackground(); };
-    void playTopicIntro(intro, signal, onIntroMounted).then(async () => {
-      if (!active()) return;
-      const url = await requestBackground();
-      if (!active()) return;
-      if (url && await renderMadokaScene(frame, url, signal)) return;
-      if (!active()) return;
+    window.addEventListener('pagehide', () => destroy(), {signal, once: true});
+    // Start the scene immediately. Its first painted frame and input channel
+    // must both be ready before the intro begins to open.
+    const scene = renderMadokaScene(frame, background, signal);
+    void playTopicIntro(intro, signal, scene).then(async () => {
+      const ready = await scene;
+      if (!active() || ready) return;
       const status = root.querySelector<HTMLElement>('[data-topic-background-status]');
       if (status) status.hidden = false;
     });
   } else {
-    void requestBackground().then(url => {
+    void background.then(url => {
       if (!url || !active()) return;
       const mobile = (window as any).__isMobileUI?.() || matchMedia('(max-width: 680px)').matches;
-      frame.src = mobile ? url + '#quality=low&fps=30' : url;
+      frame.src = mobile ? url + '#quality=low' : url;
     });
   }
 }

@@ -11,7 +11,7 @@ const loaderFile = /\/prints\/madoka\/Carrousel-Compact\.[a-f\d]+\.html$/;
 const backgroundFile = /\/prints\/madoka\/Requiem-Luna-IV-4K-Compact\.[a-f\d]+\.html$/;
 const stillFile = /\/prints\/madoka\/Requiem-Luna-IV-Still\.[a-f\d]+\.webp$/;
 let browser;
-before(async () => {browser=await chromium.launch({channel:'chrome'});});
+before(async () => {browser=await chromium.launch({channel:process.env.BROWSER_CHANNEL || 'chrome'});});
 after(async () => {await browser?.close();});
 
 async function prepare(options) {
@@ -64,7 +64,7 @@ test('Madoka uses the same entrance card geometry as Expedition on desktop and m
   }
 });
 
-test('catalog preloads Madoka intro without rendering it and entry reuses the same Blob', {timeout:30000}, async () => {
+test('catalog prepares a paused intro and reuses its live sandbox when supported', {timeout:30000}, async () => {
   const {context,page,requests,pageErrors} = await prepare({viewport:{width:1280,height:800}});
   try {
     await page.goto(catalog);
@@ -78,6 +78,14 @@ test('catalog preloads Madoka intro without rendering it and entry reuses the sa
     assert.deepEqual(requests,[key]);
     assert.equal(await page.locator(intro).count(),0);
     await page.waitForFunction(()=>!!window.swup.cache.get('/prints/madoka/'));
+    const standby = await page.evaluate(() => !!Element.prototype.moveBefore);
+    if (standby) {
+      await page.waitForFunction(url=>{
+        window.preparedIntro = Array.from(document.querySelectorAll('html > iframe')).find(el=>el.src===url);
+        return !!window.preparedIntro;
+      },cached);
+      assert.ok(await page.evaluate(()=>getComputedStyle(window.preparedIntro).opacity==='0'));
+    }
     await card.hover();
     await card.click();
     await waitForEvent(page, 'madoka-loader-ready');
@@ -86,8 +94,23 @@ test('catalog preloads Madoka intro without rendering it and entry reuses the sa
     assert.equal(await page.frameLocator(intro).locator('#luna').getAttribute('data-tear-progress'),null);
     assert.equal(await page.locator(intro).getAttribute('sandbox'),'allow-scripts');
     assert.equal(await page.locator(intro).evaluate(el=>el.contentDocument === null && getComputedStyle(el).pointerEvents==='none'),true);
-    assert.equal(await page.locator(backdrop).getAttribute('src'),null);
+    if (standby) assert.ok(await page.locator(intro).evaluate(el=>el===window.preparedIntro));
+    assert.equal(await page.locator('.wk-topic-poster').isVisible(),false);
     assert.equal(await page.locator('.wk-topic-still').evaluate(el=>getComputedStyle(el).backgroundImage.includes('Requiem-Luna-IV-Still')),true);
+    // Confirm real user input changes the live scene *through* the opening.
+    await scene(page).waitFor();
+    await page.waitForFunction(()=>document.querySelector('[data-topic-background]').classList.contains('is-ready'));
+    const curtain = page.frameLocator(intro).locator('#luna');
+    await curtain.locator('canvas').waitFor();
+    await curtain.evaluate(root=>new Promise(resolve=>{
+      function check(){if(Number(root.dataset.tearProgress)>.55)resolve();else requestAnimationFrame(check)}
+      check();
+    }));
+    const before = await scene(page).getAttribute('data-clock-mode');
+    await page.mouse.move(720,340);
+    await page.mouse.click(720,340);
+    await page.frameLocator(backdrop).locator('#garden[data-clock-mode="'+(before==='day'?'night':'day')+'"]').waitFor();
+    assert.equal(await page.locator(intro).isVisible(),true);
     await waitForEvent(page, 'madoka-loader-done');
     const duration=await page.evaluate(()=>{
       const get = t => loaderEvents.find(e=>e.type===t).time;
@@ -100,10 +123,10 @@ test('catalog preloads Madoka intro without rendering it and entry reuses the sa
     assert.equal(await page.locator(backdrop).evaluate(el=>el.classList.contains('is-ready')),true);
     const firstMode=await scene(page).getAttribute('data-clock-mode');
     await page.locator('#madoka-topic-title').click();
-    assert.notEqual(await scene(page).getAttribute('data-clock-mode'),firstMode,'foreground title pointer was not relayed');
+    await page.frameLocator(backdrop).locator('#garden:not([data-clock-mode="'+firstMode+'"])').waitFor();
     await page.mouse.move(1155,410,{steps:6});
     await page.mouse.click(1155,410);
-    assert.equal(await scene(page).getAttribute('data-clock-mode'),firstMode,'pointer on the other side of the backdrop was not relayed');
+    await page.frameLocator(backdrop).locator('#garden[data-clock-mode="'+firstMode+'"]').waitFor();
     const painted=await page.locator(backdrop).elementHandle();
     await page.locator('[data-topic-back-workshop]').click();
     await card.waitFor();
@@ -161,7 +184,12 @@ test('entry reuses a slow in-flight intro request across Swup navigation', {time
     await card.tap();
     await page.waitForURL(topic);
     assert.equal(requests.filter(url=>loaderFile.test(url)).length,1);
-    assert.equal(requests.some(url=>backgroundFile.test(url)),false);
+    await page.waitForFunction(()=>document.querySelector('iframe[data-topic-background]')?.src.startsWith('blob:'));
+    assert.equal(requests.filter(url=>backgroundFile.test(url)).length,1);
+    assert.equal(await page.locator('.wk-topic-poster').isVisible(),true);
+    // An early click must reach the background even before its worker is ready.
+    await page.mouse.click(160,320);
+    await page.frameLocator(backdrop).locator('#garden[data-clock-mode="night"]').waitFor();
     assert.equal(await page.locator(intro).getAttribute('src'),null);
     release();
     await waitForEvent(page,'madoka-loader-ready');
@@ -185,7 +213,7 @@ test('a failed speculative intro fetch can be retried by real entry', {timeout:2
   } finally {await context.close();}
 });
 
-test('mobile plays locally while the background is withheld; neither the timer nor controls depend on its progress', {timeout:30000}, async () => {
+test('mobile keeps animating on a slow response and accepts touch during the tear', {timeout:30000}, async () => {
   const {context,page,requests,pageErrors} = await prepare(devices['Pixel 7']);
   let release;
   const held=new Promise(resolve=>{release=resolve;});
@@ -218,11 +246,14 @@ test('mobile plays locally while the background is withheld; neither the timer n
       return false;
     });
     await scene(page).waitFor();
+    const firstMode=await scene(page).getAttribute('data-clock-mode');
+    assert.equal(await page.locator(intro).isVisible(),true);
+    await page.touchscreen.tap(377,365);
+    await page.frameLocator(backdrop).locator('#garden:not([data-clock-mode="'+firstMode+'"])').waitFor();
+    assert.equal(await page.locator(intro).isVisible(),true);
     assert.ok(await crack, 'the tearing center must be transparent while a curtain side remains opaque');
     await waitForEvent(page, 'madoka-loader-done');
     assert.equal(await page.locator(intro).getAttribute('src'),null);
-    const firstMode=await scene(page).getAttribute('data-clock-mode');
-    await page.touchscreen.tap(377,365);
     assert.notEqual(await scene(page).getAttribute('data-clock-mode'),firstMode);
     assert.deepEqual(pageErrors,[]);
   } finally {release();await context.close();}
@@ -290,9 +321,11 @@ test('batched startup retains the Canvas fallback and the intro reveal', {timeou
   const {context,page,pageErrors}=await prepare(devices['Pixel 7']);
   try {
     await page.addInitScript(()=>{
+      // Exercise both the no-worker and no-WebGL paths, including on GPU hosts.
+      HTMLCanvasElement.prototype.transferControlToOffscreen = undefined;
       const getContext = HTMLCanvasElement.prototype.getContext;
       HTMLCanvasElement.prototype.getContext = function(kind, ...options) {
-        if (kind==='webgl2' && this.id==='garden') return null;
+        if (kind==='webgl2') return null;
         return getContext.call(this,kind,...options);
       };
     });

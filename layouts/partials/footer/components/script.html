@@ -885,6 +885,10 @@ function loadGiscus() {
   }
 
   function animate() {
+    if (window.__madokaCoversWarp) {
+      requestAnimationFrame(animate);
+      return;
+    }
     if (Math.abs(currentSpeed - targetSpeed) > 0.1) {
       var lerp = currentSpeed < targetSpeed ? 0.3 : 0.015;
       currentSpeed += (targetSpeed - currentSpeed) * lerp;

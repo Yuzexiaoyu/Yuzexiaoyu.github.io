@@ -11,6 +11,13 @@ body.template-workshop {
     }
 
     .wk-topic-wallpaper { background: #180e2b; }
+    .wk-topic-poster {
+      position: absolute;
+      inset: 0;
+      background: #761713;
+      pointer-events: none;
+      img { width: 100%; height: 100%; max-width: none; object-fit: fill; }
+    }
     .wk-topic-still {
       position: absolute;
       inset: 0;
@@ -21,11 +28,8 @@ body.template-workshop {
     }
     .wk-topic-wallpaper > iframe[data-topic-background] {
       opacity: 0;
-      transition: opacity .6s ease;
+      transition: opacity .18s ease;
       &.is-ready { opacity: 1; }
-    }
-    @media (prefers-reduced-motion: reduce) {
-      .wk-topic-wallpaper > iframe[data-topic-background] { transition: none; }
     }
     .wk-topic-wallpaper .wk-topic-loading-frame[hidden] { display: none; }
     .wk-topic-scene:not(:has(> .wk-topic-inline:not([hidden]))) > .wk-topic-wallpaper::after,
