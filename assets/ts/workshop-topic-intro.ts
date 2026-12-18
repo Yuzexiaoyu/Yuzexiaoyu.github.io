@@ -15,9 +15,19 @@ export function discardTopicIntro() {
   prepared = undefined;
 }
 
-export async function prepareTopicIntro(source: string, signal: AbortSignal, priority: 'high' | 'low') {
+export async function prepareTopicIntro(source: string, signal: AbortSignal, priority: 'high' | 'low', waitForCard?: HTMLElement) {
   const url = await warmTopicIntro(source, priority);
   if (signal.aborted || prepared?.url === url || !Element.prototype.moveBefore) return;
+  // Fetch immediately, but keep the 4K standby paint out of the cover zoom.
+  // A pointer exit can reverse the transition. A press skips this wait.
+  const cover = waitForCard?.querySelector('.wk-card-image > img');
+  while (cover) {
+    const zoom = cover.getAnimations().find(animation =>
+      'transitionProperty' in animation && animation.transitionProperty === 'transform' && animation.playState === 'running');
+    if (!zoom) break;
+    await zoom.finished.catch(() => {});
+    if (signal.aborted || prepared?.url === url) return;
+  }
   discardTopicIntro();
   const frame = document.createElement('iframe');
   frame.setAttribute('sandbox', 'allow-scripts');

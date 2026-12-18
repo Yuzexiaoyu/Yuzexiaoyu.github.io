@@ -417,6 +417,10 @@ body.template-workshop [data-workshop="catalog"] {
   .wk-card:focus-visible .wk-card-info { background-color: #8dc3ef12; }
   .wk-card:focus-visible :is(h2, h3) { color: var(--wk-theme-blue-hover); }
   @media (hover: hover) and (pointer: fine) {
+    [data-workshop-topic-link="madoka"] .wk-card-image > img {
+      will-change: transform;
+      transition: transform .4s cubic-bezier(.26,.46,.58,.96);
+    }
     .wk-card:hover { border-color: #78a5cb; box-shadow: 0 18px 45px #03080966, 0 0 24px #8dc3ef12; }
     .wk-card:hover .wk-card-info { background-color: #8dc3ef12; }
     .wk-card:hover :is(h2, h3) { color: var(--wk-theme-blue-hover); }

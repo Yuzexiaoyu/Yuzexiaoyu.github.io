@@ -170,7 +170,7 @@ async function ready(page, targets) {
         /^\/workshop\/catalog\.json$/,
         /^\/prints\/$/,
         /^\/workshop\/media\/[^/]+\.webp$/,
-        /^\/prints\/expedition-33\/key-art-cover\.webp$/
+        /^\/prints\/expedition-33\/dusk33-cover\.webp$/
       ];
       const batchMatch = url => batch.some(pattern => pattern.test(url.pathname));
       try {

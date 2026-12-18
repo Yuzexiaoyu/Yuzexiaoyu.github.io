@@ -570,7 +570,7 @@ for (const device of ['Desktop Chrome', 'Pixel 7']) {
         const itemCovers = snapshot.entries.filter(entry => entry.topic === 'expedition-33' && entry.status === 'published')
           .slice(0, 2).map(entry => new URL(entry.images[0].url, base).pathname);
         assert.equal(itemCovers.length, 2);
-        const topicCover = '/prints/expedition-33/key-art-cover.webp';
+        const topicCover = '/prints/expedition-33/dusk33-cover.webp';
         if (fromHome) {
           await page.goto(base + '/');
           await page.waitForFunction(() => window.swupReady && window.__workshopScope.catalogImagesReady);

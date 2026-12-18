@@ -30,7 +30,7 @@ before(async () => {
     }
     if (coverOrigin && pathname.endsWith('/')) {
       const html = fs.readFileSync(file,'utf8').replaceAll(base+'/workshop/media/',coverOrigin+'/workshop/media/')
-        .replaceAll(base+'/prints/expedition-33/key-art-cover.webp',coverOrigin+'/prints/expedition-33/key-art-cover.webp')
+        .replaceAll(base+'/prints/expedition-33/dusk33-cover.webp',coverOrigin+'/prints/expedition-33/dusk33-cover.webp')
         .replace(new RegExp(base.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')+'/prints/madoka/cover\\.[a-f0-9]+\\.webp','g'),
           match => coverOrigin + new URL(match).pathname);
       res.writeHead(200,headers).end(html);
@@ -421,7 +421,7 @@ test('home loads one fish cover; four hover frames wait for the entire workshop 
 
 test('failed catalog HTML still waits for the first covers before starting topics', {timeout:30000}, async () => {
   const {context,page,errors,requests} = await makePage('Desktop Chrome');
-  const cover = '/prints/expedition-33/key-art-cover.webp';
+  const cover = '/prints/expedition-33/dusk33-cover.webp';
   let release;
   const held = new Promise(resolve=>{release=resolve;});
   try {
@@ -453,7 +453,7 @@ for (const entryPath of ['/', '/prints/']) {
     const {context,page,errors,requests} = await makePage('Desktop Chrome');
     const visible = catalog.entries.filter(entry => entry.status==='published' && !entry.topic_only);
     const covers = new Set(visible.map(entry => entry.images[0].url));
-    covers.add('/prints/expedition-33/key-art-cover.webp');
+    covers.add('/prints/expedition-33/dusk33-cover.webp');
     const heldPath = visible[1].images[0].url;
     const held = [];
     let released = false;

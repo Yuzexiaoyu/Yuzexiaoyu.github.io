@@ -76,6 +76,33 @@ test('Madoka uses the same entrance card geometry as Expedition on desktop and m
   }
 });
 
+test('catalog downloads the intro during hover but waits for the zoom before painting standby', {timeout:30000}, async t => {
+  const {context,page,requests}=await prepare({viewport:{width:1366,height:860}});
+  let release;
+  const held=new Promise(resolve=>{release=resolve;});
+  try {
+    if (!await page.evaluate(()=>!!Element.prototype.moveBefore)) return t.skip('No atomic DOM moves');
+    await page.route(loaderFile,async route=>{await held;await route.continue().catch(()=>{});});
+    await page.goto(catalog,{waitUntil:'domcontentloaded'});
+    const card=page.locator('[data-workshop-topic-link="madoka"]');
+    const key=new URL(await card.getAttribute('data-topic-intro-preload'),base).href;
+    // Control the end of the real transition independently of network speed.
+    await page.addStyleTag({content:'[data-workshop-topic-link="madoka"] img { transition-duration: 10s !important; }'});
+    await card.hover();
+    await page.waitForFunction(()=>{
+      const image=document.querySelector('[data-workshop-topic-link="madoka"] img');
+      window.zoom=image.getAnimations().find(a=>a.transitionProperty==='transform');
+      return !!window.zoom;
+    });
+    release();
+    await page.waitForFunction(url=>!!window.__workshopResources?.get(url)?.url,key);
+    assert.equal(await page.locator('html > iframe').count(),0);
+    await page.evaluate(()=>window.zoom.finish());
+    await page.waitForFunction(url=>document.querySelector('html > iframe')?.src===window.__workshopResources.get(url).url,key);
+    assert.deepEqual(requests,[key]);
+  } finally {release();await context.close();}
+});
+
 test('catalog prepares a paused intro and reuses its live sandbox when supported', {timeout:30000}, async () => {
   const {context,page,requests,pageErrors} = await prepare({viewport:{width:1280,height:800}});
   try {
@@ -164,7 +191,7 @@ test('home never warms Madoka assets; catalog waits for its critical covers', {t
     assert.equal(await page.evaluate(()=>!!window.swup.cache.get('/prints/madoka/')),true);
     await page.waitForTimeout(300);
     assert.deepEqual(requests,[],'home must not warm the Madoka intro, backdrop or still');
-    const cover='/prints/expedition-33/key-art-cover.webp';
+    const cover='/prints/expedition-33/dusk33-cover.webp';
     await page.route(url=>url.pathname===cover,async route=>{
       await held;await route.continue().catch(()=>{});
     });

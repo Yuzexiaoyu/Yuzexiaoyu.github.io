@@ -78,16 +78,16 @@ function prepareCatalog(root: HTMLElement) {
   const introCards = [...cards].filter(card => card.dataset.topicIntroPreload);
   if (introCards.length) afterCatalogCovers(root, signal, () => {
     for (const card of introCards) {
-      void prepareTopicIntro(card.dataset.topicIntroPreload!, signal, 'low').catch(() => {});
+      void prepareTopicIntro(card.dataset.topicIntroPreload!, signal, 'low', card).catch(() => {});
       warmTopicPage(card);
     }
   });
 
   for (const card of cards) {
-    const onIntent = () => {
+    const onIntent = (event: Event) => {
       if (!canPreload()) return;
       const intro = card.dataset.topicIntroPreload;
-      if (intro) void prepareTopicIntro(intro, signal, 'high').catch(() => {});
+      if (intro) void prepareTopicIntro(intro, signal, 'high', event.type === 'pointerenter' ? card : undefined).catch(() => {});
       if (intro || (window as any).__workshopScope.catalogImagesReady) warmTopicPage(card);
     };
     const intents = ['pointerenter', 'focusin', 'touchstart'];
