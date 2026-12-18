@@ -9,7 +9,7 @@
 <div class="wk-topic" data-workshop="topic" data-topic="madoka" data-topic-hide-empty data-workshop-source="{{ $dataSource }}">
   <article class="wk-topic-scene" aria-labelledby="madoka-topic-title">
     <div class="wk-topic-wallpaper" aria-hidden="true">
-      <div class="wk-topic-still" style="background-image:url('{{ $still.RelPermalink }}')"></div>
+      <div class="wk-topic-still" style="background-image:url('{{ $still.RelPermalink }}')" hidden></div>
       <iframe data-topic-background="{{ $background.RelPermalink }}" data-topic-encoding="windows-1252" title="魔法少女小圆 · 轮回之庭" tabindex="-1" sandbox="allow-scripts" referrerpolicy="no-referrer"></iframe>
       <iframe class="wk-topic-loading-frame" data-topic-intro="{{ $loading.RelPermalink }}" title="魔法少女小圆 · 魔女的巡游" tabindex="-1" sandbox="allow-scripts" referrerpolicy="no-referrer" hidden></iframe>
       {{/* An exact first frame covers cold navigation and the sandbox's decoder startup. */}}

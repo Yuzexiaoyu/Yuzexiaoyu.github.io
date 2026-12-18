@@ -38,6 +38,14 @@ async function prepare(options) {
 function scene(page) {
   return page.frameLocator(backdrop).locator('#garden[data-scene-ready]');
 }
+async function assertNativePixels(canvas, dpr) {
+  const {actual,expected}=await canvas.evaluate((el,dpr)=>({
+    actual:[el.width,el.height],
+    expected:[Math.round(el.clientWidth*dpr),Math.round(el.clientHeight*dpr)]
+  }),dpr ?? await canvas.page().evaluate(()=>window.devicePixelRatio));
+  assert.ok(expected[0]>1 && expected[1]>1);
+  assert.deepEqual(actual,expected);
+}
 function waitForEvent(page, type, count=1) {
   return page.waitForFunction(({type,count}) => window.loaderEvents.filter(x=>x.type===type).length>=count, {type,count});
 }
@@ -198,6 +206,37 @@ test('entry reuses a slow in-flight intro request across Swup navigation', {time
   } finally {release();await context.close();}
 });
 
+test('both canvases follow host density changes without a CSS resize', {timeout:30000}, async () => {
+  const viewport={width:640,height:360};
+  const {context,page,pageErrors}=await prepare({viewport});
+  try {
+    await page.addInitScript(()=>{
+      // Hold the curtain so we can observe both canvases across the switch.
+      if (window!==top) addEventListener('message',event=>{
+        if (event.data==='madoka-loader-reveal') event.stopImmediatePropagation();
+      },true);
+    });
+    await page.goto(topic,{waitUntil:'domcontentloaded'});
+    await waitForEvent(page,'madoka-loader-minimum');
+    await scene(page).waitFor();
+    const session=await context.newCDPSession(page);
+    const curtain=page.frameLocator(intro).locator('#luna canvas');
+    for (const dpr of [2.5,1.25]) {
+      await session.send('Emulation.setDeviceMetricsOverride',{...viewport,deviceScaleFactor:dpr,mobile:false});
+      for (const canvas of [curtain,scene(page)]) {
+        await canvas.evaluate(async (el,ratio)=>{
+          const start=performance.now();
+          while (el.width!==Math.round(el.clientWidth*ratio) && performance.now()-start<2500) {
+            await new Promise(requestAnimationFrame);
+          }
+        },dpr);
+        await assertNativePixels(canvas,dpr);
+      }
+    }
+    assert.deepEqual(pageErrors,[]);
+  } finally {await context.close();}
+});
+
 test('a failed speculative intro fetch can be retried by real entry', {timeout:25000}, async () => {
   const {context,page,requests} = await prepare();
   try {
@@ -227,6 +266,7 @@ test('mobile keeps animating on a slow response and accepts touch during the tea
     await waitForEvent(page, 'madoka-loader-ready');
     await waitForEvent(page, 'madoka-loader-minimum');
     const curtain=page.frameLocator(intro).locator('#luna');
+    await assertNativePixels(curtain.locator('canvas'));
     assert.equal(await curtain.getAttribute('data-tear-progress'),null);
     assert.equal(await page.locator(intro).isVisible(),true);
     assert.equal(await page.locator(backdrop).getAttribute('src'),null);
@@ -307,6 +347,8 @@ test('a failed background tears open to the cached still, then reports the failu
     assert.equal(await page.locator(backdrop).getAttribute('src'),null);
     await waitForEvent(page, 'madoka-loader-done');
     await page.locator('[data-topic-background-status]').waitFor({state:'visible'});
+    await page.locator('.wk-topic-still').waitFor({state:'visible'});
+    assert.ok(requests.some(url=>stillFile.test(url)));
     assert.equal(await page.locator(backdrop).getAttribute('src'),null);
     assert.equal(await page.locator(intro).getAttribute('src'),null);
     assert.ok(await page.locator('[data-topic-back-workshop]').isVisible());
@@ -332,6 +374,7 @@ test('batched startup retains the Canvas fallback and the intro reveal', {timeou
     await page.goto(topic,{waitUntil:'domcontentloaded'});
     await page.frameLocator(backdrop).locator('#garden[data-scene-ready="canvas"]').waitFor();
     await waitForEvent(page,'madoka-loader-done');
+    await assertNativePixels(scene(page));
     assert.equal(await page.locator(intro).getAttribute('src'),null);
     assert.deepEqual(pageErrors,[]);
   } finally {await context.close();}

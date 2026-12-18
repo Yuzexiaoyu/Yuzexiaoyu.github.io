@@ -36,10 +36,16 @@ export function playTopicIntro(slot: HTMLIFrameElement, signal: AbortSignal, sce
   const source = slot.dataset.topicIntro;
   if (!source || signal.aborted) return Promise.resolve();
   const poster = slot.parentElement!.querySelector<HTMLElement>('.wk-topic-poster');
+  const still = slot.parentElement!.querySelector<HTMLElement>('.wk-topic-still');
   if (poster) poster.hidden = false;
+  if (still) still.hidden = true;
   let frame = slot;
   return new Promise(resolve => {
     let done = false, painted = false, released = false;
+    // Keep the UHD fallback off the critical path. A slow scene still gets
+    // five seconds to fetch it before the curtain can open on timeout.
+    const showStill = () => { if (still && !signal.aborted) still.hidden = false; };
+    const stillTimer = window.setTimeout(showStill, 2500);
     const watchdog = window.setTimeout(finish, 12000);
     // A blocked download must not trap the visitor behind the curtain.
     const fallback = window.setTimeout(reveal, 7500);
@@ -48,6 +54,8 @@ export function playTopicIntro(slot: HTMLIFrameElement, signal: AbortSignal, sce
       done = true;
       clearTimeout(watchdog);
       clearTimeout(fallback);
+      clearTimeout(stillTimer);
+      if (!released) showStill();
       window.removeEventListener('message', onSceneMessage);
       signal.removeEventListener('abort', finish);
       if (poster) poster.hidden = true;
@@ -73,7 +81,11 @@ export function playTopicIntro(slot: HTMLIFrameElement, signal: AbortSignal, sce
     }
     window.addEventListener('message', onSceneMessage);
     signal.addEventListener('abort', finish, {once:true});
-    void scene.then(reveal);
+    void scene.then(ready => {
+      clearTimeout(stillTimer);
+      if (!ready) showStill();
+      reveal();
+    });
     void warmTopicIntro(source).catch(error => {
       if (done) throw error;
       return warmTopicIntro(source);

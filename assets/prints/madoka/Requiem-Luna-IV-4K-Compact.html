@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="zh-CN">
 <head>
-<meta charset="windows-1252"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; connect-src 'none'; base-uri 'none'; form-action 'none'; img-src blob:; script-src 'sha256-nWUuVd+bjbOidHKvBEMI/wPcU/Y4SV1de73+WZu5qU4='; style-src 'sha256-/t8Il1VYbr99NUYLoQcymNd7pQRd54OnRCm13r9i5x4='; worker-src blob:">
+<meta charset="windows-1252"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; connect-src 'none'; base-uri 'none'; form-action 'none'; img-src blob:; script-src 'sha256-uvYMAQ904X7A1x/DoC7NCwhxz/oshMf13J76zCmBNQM='; style-src 'sha256-/t8Il1VYbr99NUYLoQcymNd7pQRd54OnRCm13r9i5x4='; worker-src blob:">
 <meta name="viewport" content="width=device-width,height=device-height,initial-scale=1,viewport-fit=cover">
 <meta name="theme-color" content="#170b26">
 <title>&#36718;&#22238;&#20043;&#24237; &#183; Luna IV &#183; &#26376;&#34432;&#38047;&#27004; | &#39764;&#27861;&#23569;&#22899;&#23567;&#22278;&#20027;&#39064;&#21160;&#24577;&#32972;&#26223;</title>
@@ -18,7 +18,8 @@ const parentOrigin=new URL(location.href).origin;
 let garden=document.getElementById('garden'), worker, input, dispatch, ready=false;
 let textures=document.getElementById('textures').textContent;
 document.getElementById('textures').remove();
-const viewport=()=>({width:innerWidth,height:innerHeight,dpr:devicePixelRatio,coarse:matchMedia('(pointer:coarse)').matches,hidden:document.hidden});
+let hostDpr;
+const viewport=()=>({width:innerWidth,height:innerHeight,dpr:hostDpr||devicePixelRatio,hidden:document.hidden});
 const send=(type,event={})=>dispatch?.({type,...event});
 function notify({mode,renderer}){
  if(mode)garden.dataset.clockMode=mode;
@@ -63,7 +64,13 @@ function start(){
  }catch{local()}finally{URL.revokeObjectURL(url)}
 }
 window.addEventListener('message',event=>{
- if(event.source!==parent||event.origin!==parentOrigin||event.data!=='madoka-scene-input-v1'||event.ports.length!==1||input)return;
+ if(event.source!==parent||event.origin!==parentOrigin)return;
+ const ratio=event.data?.madokaDpr;
+ if(Number.isFinite(ratio)&&ratio>0){
+  hostDpr=ratio;
+  send('viewport',viewport());return;
+ }
+ if(event.data!=='madoka-scene-input-v1'||event.ports.length!==1||input)return;
  input=event.ports[0];
  input.onmessage=({data})=>{
   if(!Array.isArray(data))return;
@@ -87,7 +94,7 @@ start();
 
 async function renderGarden(garden,textures,size,query,report,listen,threaded){
 'use strict';
-let {width:innerWidth,height:innerHeight,dpr:devicePixelRatio,coarse,hidden}=size;
+let {width:innerWidth,height:innerHeight,dpr:devicePixelRatio,hidden}=size;
 if(typeof requestAnimationFrame!=='function')throw Error('Animation clock unavailable');
 const options=new URLSearchParams(query);
 const makeCanvas=()=>threaded?new OffscreenCanvas(1,1):document.createElement('canvas');
@@ -335,9 +342,8 @@ lake.tex=null;
 quad=newBuffer([0,0,1,0,0,1,1,1]);stream=newBuffer();
 art.stars=texture(firmament());yield;
 art.noise=texture(noiseMap(),0,0,true);yield;
-const compact=coarse && !forceUHD;
-const detail=forceUHD?1:min(1,max(.45,min(innerWidth,innerHeight)*devicePixelRatio/1800));
-const sizes=(compact?[2304,2304,2048,2560,2816,1792]:[3072,3072,2560,3584,3840,2560]).map(n=>Math.ceil(n*detail/32)*32);
+// Use the full clock artwork on touchscreens and desktop alike.
+const sizes=[3072,3072,2560,3584,3840,2560];
 layers=[];
 for(let i=0;i<sizes.length;i++){
 const canvas=plate(i,sizes[i],true);
@@ -345,7 +351,7 @@ layers.push(texture(canvas));
 canvas.width=1;canvas.height=1;yield;
 }
 glassTarget=echoTarget=null;passes.glass=program(glassFS,glassVS);yield;passes.tower=program(towerFS);yield;eclipseShadow=null;passes.shadow=program(penumbraFS,penumbraVS);yield;
-const leaded=lancets(compact?1280:2048);
+const leaded=lancets(2048);
 art.window=texture(leaded);leaded.width=1;leaded.height=1;yield;
 passes.sky=program(skyFS);yield;passes.city=program(cityFS,cityVS);yield;passes.object=program(objectFS,objectVS);yield;
 passes.glow=program(glowFS);yield;passes.sea=program(seaFS);yield;passes.wind=program(windFS,windVS);yield;
@@ -1322,14 +1328,16 @@ frag=vec4(vault,1.);
 }`;
 let lancets2d=null;
 function clockVault2D(ctx){
-if(!lancets2d)lancets2d=lancets(1536);
+if(!lancets2d)lancets2d=lancets(2048);
 const n=frameParams.N,dir=1.-2*n,t=iceTime*dir,m=frameParams.M;
 ctx.save();
 ctx.setTransform(H*S,0,0,H*S,W/2-.034*H*m[0],H*(cy-.02278*m[1]));
 ctx.fillStyle='#170924';ctx.fillRect(-A/S,-2/S,A*2/S,4/S);
 const plate2=(src,x,y,sz,ang,op)=>{
 ctx.save();ctx.translate(x,y);ctx.rotate(ang);ctx.globalAlpha=op;
-ctx.drawImage(src,-sz*.5,-sz*.5,sz,sz);ctx.restore()
+const w=src===lancets2d?sz:sz*src.width/2048;
+const h=src===lancets2d?sz:sz*src.height/2048;
+ctx.drawImage(src,-w*.5,-h*.5,w,h);ctx.restore()
 };
 plate2(lancets2d,-.027*glassAim[0],-.027*glassAim[1],2.29,-.012*t-.049*glassAim[0],.56);
 for(let s of [-1,1]){
@@ -1691,8 +1699,7 @@ try{paintWorld()}finally{frameParams=source;clockSeconds=seconds}
 function renderGlass(){
 if(!glassTarget||glassTarget.w!==W||glassTarget.h!==H)glassTarget=target(W,H,glassTarget);
 if(!hasEcho&&(iceFilm||frost>=.21)){
-const scale=min(1,2304/max(W,H)),w=Math.round(W*scale),h=Math.round(H*scale);
-if(!echoTarget||echoTarget.w!==w||echoTarget.h!==h)echoTarget=target(w,h,echoTarget);
+if(!echoTarget||echoTarget.w!==W||echoTarget.h!==H)echoTarget=target(W,H,echoTarget);
 alternateShot(()=>compose(echoTarget));hasEcho=true
 }
 if(!iceFilm||(!down?.held&&frost<.62)){
@@ -1705,8 +1712,8 @@ function* setup2DSteps(){
 img.luna=lunaCanvas();yield;
 g=garden.getContext('2d',{alpha:false});fb=makeCanvas();view2=fb.getContext('2d',{alpha:false});
 layers=[];
-const n=forceUHD?2048:Math.min(1024,Math.max(512,Math.ceil(Math.min(innerWidth,innerHeight)/64)*64));
-for(let i=0;i<6;i++){layers.push(plate(i,n));yield;}
+// Crop transparent margins just as in WebGL, retaining all painted pixels.
+for(let i=0;i<6;i++){layers.push(plate(i,2048,true));yield;}
 resize()
 }
 function fallback(){
@@ -1722,7 +1729,7 @@ let w=max(.8,A*.59);
 put(img.sky,-mx*.057,.48-my*.034,w*2.42,1.48,.07*sin(t*.16)+mx*.07);
 a.save();a.globalCompositeOperation='color';a.globalAlpha=n*.97;a.fillStyle='#297fee';a.fillRect(-A,0,2*A,1);a.restore();
 for(let side of [-1,1]){
-put(layers[5],side*A*.49-mx*.047,.04-my*.04,.66*S,.66*S,side*.051*t+TAU*k);
+put(layers[5],side*A*.49-mx*.047,.04-my*.04,.66*S*cropSizes[5][0],.66*S*cropSizes[5][1],side*.051*t+TAU*k);
 }
 let arc=.4+.31*n;
 put(img.city,-mx*.04,arc*.5-.1,-A*1.15,-arc,.06*sin(t*.16),.84);
@@ -1731,7 +1738,7 @@ put(img.city,-mx*.076,horizon-.328+.115*n,A*1.13+.135,.7-.23*n,.009*sin(t*.27)+.
 let x=-mx*.031,y=cy-.016*my;
 let d=.746*S*(1+.125*r);
 a.fillStyle='#361440';a.beginPath();a.ellipse(x,y,.212*d,.212*d,0,0,TAU);a.fill();
-const face=(i,angle,sc=1)=>put(layers[i],x,y,d*sc,d*sc,angle);
+const face=(i,angle,sc=1)=>put(layers[i],x,y,d*sc*cropSizes[i][0],d*sc*cropSizes[i][1],angle);
 const hands=handAngles(t,mx,k);
 face(0,hands.dial);face(1,t*.05+mx*.365-k*TAU);face(2,-t*.021+k*TAU);face(3,-t*.064-my*.35);
 face(4,hands.short,.85);face(4,hands.long,1.11);
@@ -1815,14 +1822,9 @@ g.strokeStyle=o.hue>.52?'#abefff':'#ffe6c6';g.globalAlpha=m.light*(.69+.3*cos(m.
 g.restore()
 }
 }
-let forceUHD=options.get('quality')==='4k';
 let startMidnight=options.get('night')==='1';
-let scale=1,time=0,mouse=[0,0],want=[0,0],pos=[.5,.5],flash=0,last=0,down=null,rev=startMidnight?0:1,turn=1;
-let busy=false,raf=0,slow=0;
-// Keep one render per display callback. Only the backing resolution adapts.
-let cadence=Infinity;
-let budget=gl?2073600:320000;
-const minimumPixels=gl?540000:170000;
+let time=0,mouse=[0,0],want=[0,0],pos=[.5,.5],flash=0,last=0,down=null,rev=startMidnight?0:1,turn=1;
+let busy=false,raf=0;
 const moonDiameter=.156, transitionDuration=2.65;
 let clockSeconds=0;
 function advanceClock(dt){
@@ -1839,8 +1841,9 @@ const ticks=whole+smooth((clockSeconds-whole-.425)/.15);
 return {dial,short:dial-.97+clockSeconds*.026,long:dial+.89+ticks*TAU/60-2*TAU*k}
 }
 function resize(){
-const w=max(1,innerWidth),h=max(1,innerHeight),factor=forceUHD?max(3840/w,2160/h):(max(1,devicePixelRatio)*scale);
-const dpi=min(factor,3840/max(w,h),2160/min(w,h),forceUHD?Infinity:Math.sqrt(budget/(w*h)));
+// Use one drawing pixel per display pixel, including displays above UHD.
+const w=max(1,innerWidth),h=max(1,innerHeight);
+const dpi=devicePixelRatio||1;
 W=garden.width=max(1,Math.round(w*dpi));H=garden.height=max(1,Math.round(h*dpi));
 A=W/H;S=min(1,A/.94);cy=.402+.042*(1.-S);horizon=.748-.032*(1.-S);
 if(gl){
@@ -1896,11 +1899,6 @@ let advance=down?.held?0:dt*(1.-smooth(frost*1.62));
 time+=advance;advanceClock(advance);
 for(let i=0;i<2;i++)mouse[i]+=(want[i]-mouse[i])*(1-Math.exp(-11.6*dt*(1.-smooth(frost*1.6))));
 flash*=Math.exp(-dt*.84);
-if(!forceUHD&&frost===0&&W*H>minimumPixels*1.01){
-if(dt>.002)cadence=min(cadence,dt);
-slow=dt>cadence*1.45?slow+1:max(0,slow-1);
-if(slow>9){budget=max(minimumPixels,W*H*.68);slow=0;resize()}
-}
 draw();wake()
 }
 function wake(){if(!raf&&!hidden)raf=requestAnimationFrame(tick)}
@@ -1912,7 +1910,7 @@ listen(e=>{
    const changed=innerWidth!==e.width||innerHeight!==e.height||devicePixelRatio!==e.dpr;
    innerWidth=e.width;innerHeight=e.height;devicePixelRatio=e.dpr;
    if(e.hidden!==hidden){hidden=e.hidden;down=null;last=0;lake.leave()}
-   if(changed){cadence=Infinity;slow=0;resize()}
+   if(changed)resize();
    wake();return
   }
   case 'pointermove':aim(e);return;
@@ -1935,7 +1933,6 @@ listen(e=>{
    return
   }
   case 'key':
-   if(e.code==='Digit4'||e.code==='Numpad4'){forceUHD=!forceUHD;scale=1;slow=0;resize();draw()}
    if(e.code==='Enter')flipTime()
  }
 });
@@ -1944,7 +1941,7 @@ garden.addEventListener('webglcontextrestored',()=>{cityMesh=null;setup();busy=f
 }
 function* uploadImageSteps(){
 for(const key of ['sky','city','rose']){art[key]=texture(img[key]);yield;}
-if(forceUHD||innerWidth*devicePixelRatio>1680)art.city=enhanceCity(art.city,img.city)
+art.city=enhanceCity(art.city,img.city)
 }
 function setup(){prepareGL();for(const _ of uploadImageSteps()){}}
 
@@ -1975,14 +1972,7 @@ async function decodeParallel(data){
    const n=lengths.getUint32(p,true);p+=4;
    const blob=new Blob([data.subarray(p,p+n)],{type:'image/webp'});p+=n;
    if(typeof createImageBitmap==='function'){
-     // Canvas needs no 4K resampling in the per-frame reflection pass.
-     const opts={premultiplyAlpha:'premultiply'};
-     if(!gl&&!forceUHD){
-       const scale=Math.min(1,Math.sqrt(budget/(innerWidth*innerHeight)));
-       opts.resizeWidth=Math.ceil(key==='rose'?512:Math.max(720,innerWidth*scale*1.25));
-       opts.resizeQuality='medium';
-     }
-     img[key]=await createImageBitmap(blob,opts);return
+     img[key]=await createImageBitmap(blob,{premultiplyAlpha:'premultiply'});return
    }
    const url=URL.createObjectURL(blob);
    try{

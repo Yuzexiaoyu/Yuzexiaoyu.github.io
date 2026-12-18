@@ -108,6 +108,32 @@ function destroy(next = '') {
   catalog = undefined;
 }
 
+// A sandbox in a separate process can keep the old DPR when only the
+// host display changes. The intro can also be moved in from the catalog.
+function syncMadokaDensity(root: HTMLElement, signal: AbortSignal) {
+  let ratio = window.devicePixelRatio;
+  const sync = (source?: MessageEventSource | null) => {
+    for (const frame of root.querySelectorAll<HTMLIFrameElement>('iframe[data-topic-intro], iframe[data-topic-background]')) {
+      if (source && source !== frame.contentWindow) continue;
+      if (frame.hasAttribute('src')) frame.contentWindow?.postMessage({madokaDpr: ratio}, '*');
+    }
+  };
+  // Density changes do not always dispatch resize or media query events.
+  // Read only DPR on steady frames, without measuring layout or posting messages.
+  function watch() {
+    if (ratio !== window.devicePixelRatio) {
+      ratio = window.devicePixelRatio;
+      sync();
+    }
+    raf = requestAnimationFrame(watch);
+  }
+  let raf = requestAnimationFrame(watch);
+  signal.addEventListener('abort', () => cancelAnimationFrame(raf), {once:true});
+  window.addEventListener('message', event => {
+    if (event.origin === 'null' && (event.data === 'madoka-loader-ready' || event.data === 'madoka-scene-ready')) sync(event.source);
+  }, {signal});
+}
+
 function mount(root: HTMLElement) {
   if (mounted === root) return;
   destroy(location.pathname);
@@ -134,6 +160,7 @@ function mount(root: HTMLElement) {
     .catch(() => null);
   const intro = root.querySelector<HTMLIFrameElement>('iframe[data-topic-intro]');
   if (intro) {
+    syncMadokaDensity(root, signal);
     // The opaque topic covers the blog's star field for the entire visit.
     (window as any).__madokaCoversWarp = true;
     signal.addEventListener('abort', () => { delete (window as any).__madokaCoversWarp; }, {once:true});
