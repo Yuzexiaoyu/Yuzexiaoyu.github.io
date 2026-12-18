@@ -54,6 +54,34 @@ function waitForEvent(page, type, count=1) {
   return page.waitForFunction(({type,count}) => window.loaderEvents.filter(x=>x.type===type).length>=count, {type,count});
 }
 
+// Observe these milestones in the page. Polling across both sandboxes can
+// take longer than the tear itself on a software renderer.
+async function watchTear(page) {
+  await page.addInitScript(()=>{
+    if(window===top){
+      window.tear={modes:[]};
+      addEventListener('message',event=>{
+        const curtain=document.querySelector('iframe[data-topic-intro]');
+        if(event.source===curtain?.contentWindow && event.data==='test-paper-split') window.tear.split=true;
+        if(event.source===document.querySelector('iframe[data-topic-background]')?.contentWindow && event.data?.testClockMode){
+          window.tear.modes.push({mode:event.data.testClockMode,covered:!!curtain && !curtain.hidden});
+        }
+      });
+      return;
+    }
+    new MutationObserver((records,observer)=>{
+      for(const {target} of records){
+        if(target.id==='luna' && Number(target.dataset.tearProgress)>.55){
+          parent.postMessage('test-paper-split','*');
+          observer.disconnect();
+          return;
+        }
+        if(target.id==='garden') parent.postMessage({testClockMode:target.dataset.clockMode},'*');
+      }
+    }).observe(document,{subtree:true,attributeFilter:['data-tear-progress','data-clock-mode']});
+  });
+}
+
 test('Madoka uses the same entrance card geometry as Expedition on desktop and mobile', {timeout:30000}, async () => {
   for (const viewport of [{width:1440,height:800},{width:412,height:820}]) {
     const {context,page,requests}=await prepare({viewport,reducedMotion:'reduce'});
@@ -106,6 +134,7 @@ test('catalog downloads the intro during hover but waits for the zoom before pai
 test('catalog prepares a paused intro and reuses its live sandbox when supported', {timeout:30000}, async () => {
   const {context,page,requests,pageErrors} = await prepare({viewport:{width:1280,height:800}});
   try {
+    await watchTear(page);
     await page.goto(catalog);
     const card = page.locator('[data-workshop-topic-link="madoka"]');
     const expedition = page.locator('[data-catalog-topic]');
@@ -137,19 +166,11 @@ test('catalog prepares a paused intro and reuses its live sandbox when supported
     assert.equal(await page.locator('.wk-topic-poster').isVisible(),false);
     assert.equal(await page.locator('.wk-topic-still').evaluate(el=>getComputedStyle(el).backgroundImage.includes('Requiem-Luna-IV-Still')),true);
     // Confirm real user input changes the live scene *through* the opening.
-    await scene(page).waitFor();
-    await page.waitForFunction(()=>document.querySelector('[data-topic-background]').classList.contains('is-ready'));
-    const curtain = page.frameLocator(intro).locator('#luna');
-    await curtain.locator('canvas').waitFor();
-    await curtain.evaluate(root=>new Promise(resolve=>{
-      function check(){if(Number(root.dataset.tearProgress)>.55)resolve();else requestAnimationFrame(check)}
-      check();
-    }));
-    const before = await scene(page).getAttribute('data-clock-mode');
-    await page.mouse.move(720,340);
+    await page.waitForFunction(()=>window.tear.split && window.tear.modes.length && document.querySelector('[data-topic-background]').classList.contains('is-ready'));
     await page.mouse.click(720,340);
-    await page.frameLocator(backdrop).locator('#garden[data-clock-mode="'+(before==='day'?'night':'day')+'"]').waitFor();
-    assert.equal(await page.locator(intro).isVisible(),true);
+    await page.waitForFunction(()=>window.tear.modes.length>=2);
+    const [before,afterClick]=await page.evaluate(()=>window.tear.modes);
+    assert.deepEqual(afterClick,{mode:before.mode==='day'?'night':'day',covered:true});
     await waitForEvent(page, 'madoka-loader-done');
     const duration=await page.evaluate(()=>{
       const get = t => loaderEvents.find(e=>e.type===t).time;
@@ -281,6 +302,7 @@ test('mobile keeps animating on a slow response and accepts touch during the tea
   let release;
   const held=new Promise(resolve=>{release=resolve;});
   try {
+    await watchTear(page);
     await page.route(backgroundFile, async route => {
       await held;
       const response=await route.fetch();
@@ -298,24 +320,34 @@ test('mobile keeps animating on a slow response and accepts touch during the tea
     assert.ok(requests.some(url=>backgroundFile.test(url)));
     release();
     const crack = curtain.evaluate(async root=>{
-      const canvas = root.querySelector('canvas'), ctx=canvas.getContext('2d');
       for(let i=0;i<400;i++) {
         await new Promise(requestAnimationFrame);
         if(root.hidden) return false;
         const progress=Number(root.dataset.tearProgress || 0);
-        if(progress<.58 || progress>1.52) continue;
-        const pixels=[.12,.5,.88].map(x=>ctx.getImageData(Math.floor(canvas.width*x),Math.floor(canvas.height*.51),1,1).data[3]);
-        if(pixels[1]<32 && Math.max(pixels[0],pixels[2])>160) return true;
+        if(progress<.82 || progress>1.4) continue;
+        // Each side moves on the compositor. Sample both in viewport coordinates.
+        const sheets=[...root.querySelectorAll('canvas')];
+        if(sheets.length!==2 || sheets.some(el=>Math.max(el.width,el.height)!==3840)) return false;
+        const pixels=[0,0,0];
+        for(const canvas of sheets){
+          const inverse=new DOMMatrix(getComputedStyle(canvas).transform).inverse();
+          const w=canvas.clientWidth,h=canvas.clientHeight,ctx=canvas.getContext('2d');
+          for(const [i,x] of [.12,.5,.88].entries()){
+            const p=inverse.transformPoint({x:(x-.5)*w,y:.01*h});
+            const px=Math.floor((.5+p.x/w)*canvas.width),py=Math.floor((.5+p.y/h)*canvas.height);
+            pixels[i]=Math.max(pixels[i],ctx.getImageData(px,py,1,1).data[3]);
+          }
+        }
+        if(pixels[1]<32 && Math.min(pixels[0],pixels[2])>160) return true;
       }
       return false;
     });
-    await scene(page).waitFor();
-    const firstMode=await scene(page).getAttribute('data-clock-mode');
-    assert.equal(await page.locator(intro).isVisible(),true);
+    await page.waitForFunction(()=>window.tear.split && window.tear.modes.length);
     await page.touchscreen.tap(377,365);
-    await page.frameLocator(backdrop).locator('#garden:not([data-clock-mode="'+firstMode+'"])').waitFor();
-    assert.equal(await page.locator(intro).isVisible(),true);
-    assert.ok(await crack, 'the tearing center must be transparent while a curtain side remains opaque');
+    await page.waitForFunction(()=>window.tear.modes.length>=2);
+    const [{mode:firstMode},afterTap]=await page.evaluate(()=>window.tear.modes);
+    assert.deepEqual(afterTap,{mode:firstMode==='day'?'night':'day',covered:true});
+    assert.ok(await crack, 'the tearing center must be transparent between two opaque 4K sheets');
     await waitForEvent(page, 'madoka-loader-done');
     assert.equal(await page.locator(intro).getAttribute('src'),null);
     assert.notEqual(await scene(page).getAttribute('data-clock-mode'),firstMode);

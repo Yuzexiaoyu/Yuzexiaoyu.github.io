@@ -47,11 +47,12 @@ export function playTopicIntro(slot: HTMLIFrameElement, signal: AbortSignal, sce
   if (!source || signal.aborted) return Promise.resolve();
   const poster = slot.parentElement!.querySelector<HTMLElement>('.wk-topic-poster');
   const still = slot.parentElement!.querySelector<HTMLElement>('.wk-topic-still');
+  const background = slot.parentElement!.querySelector<HTMLIFrameElement>('iframe[data-topic-background]');
   if (poster) poster.hidden = false;
   if (still) still.hidden = true;
   let frame = slot;
   return new Promise(resolve => {
-    let done = false, painted = false, released = false;
+    let done = false, painted = false, released = false, opening = false;
     // Keep the UHD fallback off the critical path. A slow scene still gets
     // five seconds to fetch it before the curtain can open on timeout.
     const showStill = () => { if (still && !signal.aborted) still.hidden = false; };
@@ -62,6 +63,7 @@ export function playTopicIntro(slot: HTMLIFrameElement, signal: AbortSignal, sce
     function finish() {
       if (done) return;
       done = true;
+      if (opening) background?.contentWindow?.postMessage({madokaOpening: 0}, '*');
       clearTimeout(watchdog);
       clearTimeout(fallback);
       clearTimeout(stillTimer);
@@ -90,6 +92,10 @@ export function playTopicIntro(slot: HTMLIFrameElement, signal: AbortSignal, sce
         painted = true;
         if (poster) poster.hidden = true;
         if (released) reveal();
+      } else if (painted && released && !opening && Number.isFinite(event.data?.madokaOpening)) {
+        // Relay one shared time reference, even when the sandbox runs in a different process.
+        opening = true;
+        background?.contentWindow?.postMessage({madokaOpening: event.data.madokaOpening}, '*');
       } else if (event.data === 'madoka-loader-done' || event.data === 'madoka-loader-failed') {
         finish();
       }
