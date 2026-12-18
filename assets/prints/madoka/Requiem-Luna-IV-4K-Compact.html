@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="zh-CN">
 <head>
-<meta charset="windows-1252"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; connect-src 'none'; base-uri 'none'; form-action 'none'; img-src blob:; script-src 'sha256-uvYMAQ904X7A1x/DoC7NCwhxz/oshMf13J76zCmBNQM='; style-src 'sha256-/t8Il1VYbr99NUYLoQcymNd7pQRd54OnRCm13r9i5x4='; worker-src blob:">
+<meta charset="windows-1252"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; connect-src 'none'; base-uri 'none'; form-action 'none'; img-src blob:; script-src 'sha256-vmbtcNvyVB+2143ogUuQ+9/1oJMihlkmAbztuKdY5Ns='; style-src 'sha256-/t8Il1VYbr99NUYLoQcymNd7pQRd54OnRCm13r9i5x4='; worker-src blob:">
 <meta name="viewport" content="width=device-width,height=device-height,initial-scale=1,viewport-fit=cover">
 <meta name="theme-color" content="#170b26">
 <title>&#36718;&#22238;&#20043;&#24237; &#183; Luna IV &#183; &#26376;&#34432;&#38047;&#27004; | &#39764;&#27861;&#23569;&#22899;&#23567;&#22278;&#20027;&#39064;&#21160;&#24577;&#32972;&#26223;</title>
@@ -18,8 +18,7 @@ const parentOrigin=new URL(location.href).origin;
 let garden=document.getElementById('garden'), worker, input, dispatch, ready=false;
 let textures=document.getElementById('textures').textContent;
 document.getElementById('textures').remove();
-let hostDpr;
-const viewport=()=>({width:innerWidth,height:innerHeight,dpr:hostDpr||devicePixelRatio,hidden:document.hidden});
+const viewport=()=>({width:innerWidth,height:innerHeight,hidden:document.hidden});
 const send=(type,event={})=>dispatch?.({type,...event});
 function notify({mode,renderer}){
  if(mode)garden.dataset.clockMode=mode;
@@ -65,11 +64,6 @@ function start(){
 }
 window.addEventListener('message',event=>{
  if(event.source!==parent||event.origin!==parentOrigin)return;
- const ratio=event.data?.madokaDpr;
- if(Number.isFinite(ratio)&&ratio>0){
-  hostDpr=ratio;
-  send('viewport',viewport());return;
- }
  if(event.data!=='madoka-scene-input-v1'||event.ports.length!==1||input)return;
  input=event.ports[0];
  input.onmessage=({data})=>{
@@ -94,7 +88,7 @@ start();
 
 async function renderGarden(garden,textures,size,query,report,listen,threaded){
 'use strict';
-let {width:innerWidth,height:innerHeight,dpr:devicePixelRatio,hidden}=size;
+let {width:innerWidth,height:innerHeight,hidden}=size;
 if(typeof requestAnimationFrame!=='function')throw Error('Animation clock unavailable');
 const options=new URLSearchParams(query);
 const makeCanvas=()=>threaded?new OffscreenCanvas(1,1):document.createElement('canvas');
@@ -1708,6 +1702,16 @@ compose(glassTarget);iceFilm=!!down?.held||frost>=.62
 glass()
 }
 let g,fb,view2;
+function nightSky(){
+ // The tint is independent of time, so composite once at texture resolution.
+ const sky=makeCanvas();
+ sky.width=img.sky.width;sky.height=img.sky.height;
+ const tint=sky.getContext('2d');
+ tint.drawImage(img.sky,0,0);
+ tint.globalCompositeOperation='color';tint.globalAlpha=.97;
+ tint.fillStyle='#297fee';tint.fillRect(0,0,sky.width,sky.height);
+ return sky
+}
 function* setup2DSteps(){
 img.luna=lunaCanvas();yield;
 g=garden.getContext('2d',{alpha:false});fb=makeCanvas();view2=fb.getContext('2d',{alpha:false});
@@ -1718,7 +1722,10 @@ resize()
 }
 function fallback(){
 const {T:t,M:[mx,my],K:k,N:n,R:r}=frameParams;
-if(fb.width!==W||fb.height!==H){fb.width=W;fb.height=H}
+// Only the part above the water and its first reflection strip are read.
+const h0=Math.round(H*horizon),inc=max(1,Math.ceil(H/400));
+const rows=frost>0?H:min(H,h0+2*inc+1);
+if(fb.width!==W||fb.height!==rows){fb.width=W;fb.height=rows}
 let a=view2;
 a.setTransform(H,0,0,H,W*.5,0);
 function put(src,x,y,w,h,rot=0,alpha=1){
@@ -1726,8 +1733,9 @@ a.save();a.globalAlpha=clamp(alpha);a.translate(x,y);a.rotate(rot);a.scale(w<0?-
 a.drawImage(src,-abs(w)/2,-abs(h)/2,abs(w),abs(h));a.restore()
 }
 let w=max(.8,A*.59);
-put(img.sky,-mx*.057,.48-my*.034,w*2.42,1.48,.07*sin(t*.16)+mx*.07);
-a.save();a.globalCompositeOperation='color';a.globalAlpha=n*.97;a.fillStyle='#297fee';a.fillRect(-A,0,2*A,1);a.restore();
+const skyAngle=.07*sin(t*.16)+mx*.07;
+if(n<1)put(img.sky,-mx*.057,.48-my*.034,w*2.42,1.48,skyAngle);
+if(n>0)put(img.night??=nightSky(),-mx*.057,.48-my*.034,w*2.42,1.48,skyAngle,n);
 for(let side of [-1,1]){
 put(layers[5],side*A*.49-mx*.047,.04-my*.04,.66*S*cropSizes[5][0],.66*S*cropSizes[5][1],side*.051*t+TAU*k);
 }
@@ -1749,11 +1757,9 @@ let [u,v,z,phi]=particles[0][i];a.fillStyle=i%5===0?'#a20929':'#ffeab2';
 let q=(i%5===0?.009:.002)*z;
 a.beginPath();a.ellipse((u-.5)*A-.063*mx+.039*cos(t*.38+phi*23),((v+t*.035)%1)*.82,q,q*.52,t*1.7+phi*40,0,TAU);a.fill()
 }
-let h0=Math.round(H*horizon);
-g.setTransform(1,0,0,1,0,0);g.fillStyle='#210e2e';g.fillRect(0,0,W,H);
+g.setTransform(1,0,0,1,0,0);g.fillStyle='#210e2e';g.fillRect(0,h0,W,H-h0);
 g.drawImage(fb,0,0,W,h0,0,0,W,h0);
 g.globalAlpha=.82;
-let inc=max(1,Math.ceil(H/400));
 for(let j=h0;j<H;j+=inc){
 const q=(j-h0)/H,h=h0-(j-h0)*1.72+q*H*.054*(sin(15*j+t*2)+cos(j*.342-t*3));
 g.drawImage(fb,0,h,W,inc*2,q*H*.02*cos(j*.794-t*1.94),j,W,inc)
@@ -1841,9 +1847,9 @@ const ticks=whole+smooth((clockSeconds-whole-.425)/.15);
 return {dial,short:dial-.97+clockSeconds*.026,long:dial+.89+ticks*TAU/60-2*TAU*k}
 }
 function resize(){
-// Use one drawing pixel per display pixel, including displays above UHD.
+// The curtain and garden share a 3840 px long edge at every aspect ratio.
 const w=max(1,innerWidth),h=max(1,innerHeight);
-const dpi=devicePixelRatio||1;
+const dpi=3840/max(w,h);
 W=garden.width=max(1,Math.round(w*dpi));H=garden.height=max(1,Math.round(h*dpi));
 A=W/H;S=min(1,A/.94);cy=.402+.042*(1.-S);horizon=.748-.032*(1.-S);
 if(gl){
@@ -1907,8 +1913,8 @@ listen(e=>{
  e.timeStamp=performance.now();
  switch(e.type){
   case 'viewport':{
-   const changed=innerWidth!==e.width||innerHeight!==e.height||devicePixelRatio!==e.dpr;
-   innerWidth=e.width;innerHeight=e.height;devicePixelRatio=e.dpr;
+   const changed=innerWidth!==e.width||innerHeight!==e.height;
+   innerWidth=e.width;innerHeight=e.height;
    if(e.hidden!==hidden){hidden=e.hidden;down=null;last=0;lake.leave()}
    if(changed)resize();
    wake();return

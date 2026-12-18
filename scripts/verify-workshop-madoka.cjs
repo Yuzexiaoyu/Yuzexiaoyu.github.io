@@ -38,13 +38,17 @@ async function prepare(options) {
 function scene(page) {
   return page.frameLocator(backdrop).locator('#garden[data-scene-ready]');
 }
-async function assertNativePixels(canvas, dpr) {
-  const {actual,expected}=await canvas.evaluate((el,dpr)=>({
-    actual:[el.width,el.height],
-    expected:[Math.round(el.clientWidth*dpr),Math.round(el.clientHeight*dpr)]
-  }),dpr ?? await canvas.page().evaluate(()=>window.devicePixelRatio));
-  assert.ok(expected[0]>1 && expected[1]>1);
-  assert.deepEqual(actual,expected);
+async function assert4K(canvas, portrait=false) {
+  const {pixels,layout}=await canvas.evaluate(async (el,portrait)=>{
+    const start=performance.now();
+    while (portrait && el.height!==3840 && performance.now()-start<3500) await new Promise(requestAnimationFrame);
+    return {pixels:[el.width,el.height], layout:[el.clientWidth,el.clientHeight]};
+  },portrait);
+  if (portrait) assert.equal(pixels[1],3840);
+  assert.ok(Math.min(...layout)>1);
+  assert.equal(Math.max(...pixels),3840);
+  const scale=3840/Math.max(...layout);
+  assert.deepEqual(pixels,layout.map(v=>Math.round(v*scale)));
 }
 function waitForEvent(page, type, count=1) {
   return page.waitForFunction(({type,count}) => window.loaderEvents.filter(x=>x.type===type).length>=count, {type,count});
@@ -206,7 +210,7 @@ test('entry reuses a slow in-flight intro request across Swup navigation', {time
   } finally {release();await context.close();}
 });
 
-test('both canvases follow host density changes without a CSS resize', {timeout:30000}, async () => {
+test('both canvases keep a 4K long edge through density and orientation changes', {timeout:30000}, async () => {
   const viewport={width:640,height:360};
   const {context,page,pageErrors}=await prepare({viewport});
   try {
@@ -221,18 +225,11 @@ test('both canvases follow host density changes without a CSS resize', {timeout:
     await scene(page).waitFor();
     const session=await context.newCDPSession(page);
     const curtain=page.frameLocator(intro).locator('#luna canvas');
-    for (const dpr of [2.5,1.25]) {
-      await session.send('Emulation.setDeviceMetricsOverride',{...viewport,deviceScaleFactor:dpr,mobile:false});
-      for (const canvas of [curtain,scene(page)]) {
-        await canvas.evaluate(async (el,ratio)=>{
-          const start=performance.now();
-          while (el.width!==Math.round(el.clientWidth*ratio) && performance.now()-start<2500) {
-            await new Promise(requestAnimationFrame);
-          }
-        },dpr);
-        await assertNativePixels(canvas,dpr);
-      }
-    }
+    await Promise.all([assert4K(curtain),assert4K(scene(page))]);
+    await session.send('Emulation.setDeviceMetricsOverride',{...viewport,deviceScaleFactor:2.5,mobile:false});
+    await Promise.all([assert4K(curtain),assert4K(scene(page))]);
+    await session.send('Emulation.setDeviceMetricsOverride',{width:360,height:640,deviceScaleFactor:1.25,mobile:false});
+    await Promise.all([assert4K(curtain,true),assert4K(scene(page),true)]);
     assert.deepEqual(pageErrors,[]);
   } finally {await context.close();}
 });
@@ -266,7 +263,7 @@ test('mobile keeps animating on a slow response and accepts touch during the tea
     await waitForEvent(page, 'madoka-loader-ready');
     await waitForEvent(page, 'madoka-loader-minimum');
     const curtain=page.frameLocator(intro).locator('#luna');
-    await assertNativePixels(curtain.locator('canvas'));
+    await assert4K(curtain.locator('canvas'));
     assert.equal(await curtain.getAttribute('data-tear-progress'),null);
     assert.equal(await page.locator(intro).isVisible(),true);
     assert.equal(await page.locator(backdrop).getAttribute('src'),null);
@@ -374,7 +371,7 @@ test('batched startup retains the Canvas fallback and the intro reveal', {timeou
     await page.goto(topic,{waitUntil:'domcontentloaded'});
     await page.frameLocator(backdrop).locator('#garden[data-scene-ready="canvas"]').waitFor();
     await waitForEvent(page,'madoka-loader-done');
-    await assertNativePixels(scene(page));
+    await assert4K(scene(page));
     assert.equal(await page.locator(intro).getAttribute('src'),null);
     assert.deepEqual(pageErrors,[]);
   } finally {await context.close();}

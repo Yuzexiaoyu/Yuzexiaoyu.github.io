@@ -67,10 +67,15 @@ export function playTopicIntro(slot: HTMLIFrameElement, signal: AbortSignal, sce
       released = true;
       if (painted && !done) frame.contentWindow?.postMessage('madoka-loader-reveal', '*');
     }
+    function start() {
+      // Only the engraved horse needs the final display scale for filtering.
+      frame.contentWindow?.postMessage({madokaDpr: window.devicePixelRatio}, '*');
+      frame.contentWindow?.postMessage('madoka-loader-start', '*');
+    }
     function onSceneMessage(event: MessageEvent) {
       if (event.origin !== 'null' || event.source !== frame.contentWindow) return;
       if (event.data === 'madoka-loader-standby') {
-        frame.contentWindow?.postMessage('madoka-loader-start', '*');
+        start();
       } else if (event.data === 'madoka-loader-ready') {
         painted = true;
         if (poster) poster.hidden = true;
@@ -109,7 +114,7 @@ export function playTopicIntro(slot: HTMLIFrameElement, signal: AbortSignal, sce
           frame.dataset.topicIntro = source;
           frame.removeAttribute('style');
           slot.remove();
-          frame.contentWindow?.postMessage('madoka-loader-start', '*');
+          start();
           return;
         }
       }
