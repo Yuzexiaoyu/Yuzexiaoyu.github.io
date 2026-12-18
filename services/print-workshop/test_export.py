@@ -137,6 +137,11 @@ class ExportTests(unittest.TestCase):
         self.assertNotIn("topic", unassigned)
         self.assertNotIn("topic_only", unassigned)
 
+    def test_madoka_topic_can_be_assigned_and_exported(self):
+        self.store.save_entry(dict(self.product, topic="madoka", topic_only=True), self.product["id"])
+        self.assertEqual(export_public(self.store.folder, self.output)["entries"][0]["topic"], "madoka")
+        verify_snapshot(self.output)
+
     def test_configurable_weights_and_multiple_images_are_exported_in_order(self):
         second = self.store.save_asset('second.svg', b'<svg xmlns="http://www.w3.org/2000/svg" width="10" height="20"/>', trusted_demo=True)
         work = self.store.save_entry({'name':'Configurable', 'kind':'work', 'status':'published',

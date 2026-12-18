@@ -293,7 +293,7 @@ async function swipeStage(page,direction,{edge=false,vertical=false,short=false,
       await page.waitForFunction(()=>!window.WorkshopIntro.active());
       assert.equal(await page.locator('[data-workshop-item]').count(),0);
       await page.locator('[data-catalog-lead]').first().waitFor({state:'visible'});
-      await page.locator('.wk-topic-card').waitFor({state:'visible'});
+      await page.locator('[data-catalog-topic]').waitFor({state:'visible'});
       assert.equal(await page.getByRole('tablist').count(),0);
       assert.equal((await state(page)).inert,false);
       assert.equal(await page.locator('.wk-catalog-notice').evaluate(node=>getComputedStyle(node).opacity),'1');

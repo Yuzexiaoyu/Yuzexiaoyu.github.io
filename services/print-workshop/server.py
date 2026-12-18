@@ -29,7 +29,7 @@ from urllib.parse import parse_qs, unquote, urlsplit
 ROOT = Path(__file__).resolve().parents[2]
 MAX_UPLOAD = 64 * 1024 * 1024
 PRICE_LIMIT = 10_000_000
-WORKSHOP_TOPICS = ("expedition-33",)
+WORKSHOP_TOPICS = ("expedition-33", "madoka")
 
 
 class Problem(Exception):

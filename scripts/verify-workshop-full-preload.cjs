@@ -8,7 +8,7 @@ const {chromium, devices} = require(process.env.PLAYWRIGHT_MODULE || 'playwright
 const root = path.resolve(process.env.HUGO_BUILD_DIR || '.local/workshop-full-preload/site');
 const base = 'http://127.0.0.1:48216';
 const cdn = 'https://cdn.yuzexiaoyu.space';
-const topicBackground = /^\/prints\/expedition-33\/Dusk33-4K-Autoplay(?:\.[a-f\d]+)?\.html$/i;
+const topicBackground = /^\/prints\/expedition-33\/Dusk33-4K-Swell(?:\.[a-f\d]+)?\.html$/i;
 const topicAudio = '/prints/expedition-33/lumiere-aac-v3.m4a';
 const catalog = JSON.parse(fs.readFileSync(path.join(root, 'workshop/catalog.json')));
 const mime = {'.html':'text/html','.js':'text/javascript','.css':'text/css','.json':'application/json','.webp':'image/webp','.png':'image/png','.jpg':'image/jpeg','.svg':'image/svg+xml','.mp4':'video/mp4','.webm':'video/webm','.m4a':'audio/mp4','.mp3':'audio/mpeg','.glb':'model/gltf-binary','.woff2':'font/woff2'};
@@ -30,7 +30,9 @@ before(async () => {
     }
     if (coverOrigin && pathname.endsWith('/')) {
       const html = fs.readFileSync(file,'utf8').replaceAll(base+'/workshop/media/',coverOrigin+'/workshop/media/')
-        .replaceAll(base+'/prints/expedition-33/key-art-cover.webp',coverOrigin+'/prints/expedition-33/key-art-cover.webp');
+        .replaceAll(base+'/prints/expedition-33/key-art-cover.webp',coverOrigin+'/prints/expedition-33/key-art-cover.webp')
+        .replace(new RegExp(base.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')+'/prints/madoka/cover\\.[a-f0-9]+\\.webp','g'),
+          match => coverOrigin + new URL(match).pathname);
       res.writeHead(200,headers).end(html);
       return;
     }
@@ -93,7 +95,7 @@ async function checkBackground(page, requests) {
   const url = base + backgroundPath(requests);
   const cached = await page.evaluate(key => window.__workshopResources.get(key)?.url, url);
   assert.match(cached, /^blob:/);
-  assert.equal(await page.locator(frame).getAttribute('src'), cached, 'background did not use the cached HTML');
+  assert.equal((await page.locator(frame).getAttribute('src')).split('#')[0], cached, 'background did not use the cached HTML');
 }
 
 for (const device of ['Desktop Chrome','Pixel 7']) {
@@ -159,7 +161,8 @@ for (const device of ['Desktop Chrome','Pixel 7']) {
       assert.deepEqual(streams, [base + topicAudio,videoSource]);
       assert.equal(requests.filter(url=>url.startsWith('/prints/detail/')).length,1);
       await page.evaluate(url=>window.__firstVideo=window.__workshopStreams.get(url),videoSource);
-      assert.ok(keys.includes(base + backgroundPath(requests)));
+      assert.ok(keys.every(url => !topicBackground.test(new URL(url).pathname)));
+      assert.deepEqual(requests.filter(url => topicBackground.test(url)), [], 'home fetched the topic animation');
       const before = requests.length;
       const cdnBefore = cdnRequests.length;
       await page.evaluate(() => window.swup.navigate('/prints/'));
@@ -181,7 +184,7 @@ for (const device of ['Desktop Chrome','Pixel 7']) {
       await page.waitForFunction(() => document.querySelector('[data-stage-video]')?.readyState>=2);
       assert.equal(await page.locator('[data-stage-video]').getAttribute('src'),videoSource);
       assert.ok(await page.evaluate(()=>window.__firstVideo===document.querySelector('[data-stage-video]')));
-      const extra = requests.slice(before).filter(url=>base+url!==videoSource && (/^\/prints\/(?:detail\/|expedition-33\/|$)|^\/workshop\/media\//.test(url)));
+      const extra = requests.slice(before).filter(url=>base+url!==videoSource && !topicBackground.test(url) && (/^\/prints\/(?:detail\/|expedition-33\/|$)|^\/workshop\/media\//.test(url)));
       assert.deepEqual(extra,[], 'navigation fetched warmed content again');
       assert.deepEqual(cdnRequests.slice(cdnBefore).filter(url=>url!==videoSource), [], 'navigation fetched CDN media again');
       if (device === 'Pixel 7') assert.deepEqual(requests.filter(url=>url.startsWith('/workshop/media/')), []);
@@ -217,7 +220,7 @@ async function checkImageTransfers(verify) {
   }
 }
 
-test('direct catalog entry reuses both CORS images without a Vary: Origin revalidation', async () => {
+test('direct catalog entry reuses every CORS cover without a Vary: Origin revalidation', async () => {
   await checkImageTransfers(async (page,hits) => {
     await page.goto(base+'/prints/');
     await page.waitForFunction(()=>window.__workshopScope.catalogImagesReady);
@@ -226,7 +229,7 @@ test('direct catalog entry reuses both CORS images without a Vary: Origin revali
         await image.decode();
         return {path:new URL(image.src).pathname,cached:window.__workshopResources.get(image.src)?.url};
       })));
-    assert.equal(covers.length,2);
+    assert.equal(covers.length,3);
     for (const {path,cached} of covers) {
       assert.match(cached,/^blob:/);
       assert.deepEqual(hits.filter(hit=>hit[0]===path),[[path,base,undefined]]);
@@ -486,7 +489,8 @@ for (const entryPath of ['/', '/prints/']) {
       released = true;
       await Promise.all(held.map(route => route.continue()));
       await page.waitForFunction(() => window.__workshopPreloadStatus?.complete, null, {timeout:60000});
-      backgroundPath(requests);
+      if (entryPath === '/') backgroundPath(requests);
+      else assert.deepEqual(requests.filter(url => topicBackground.test(url)), []);
       assert.ok(requests.some(url => url.endsWith('.glb')));
       assert.ok(requests.some(url => url.endsWith('lumiere-aac-v3.m4a')));
       assert.deepEqual(errors, []);
@@ -495,7 +499,7 @@ for (const entryPath of ['/', '/prints/']) {
 }
 
 for (const device of ['Desktop Chrome', 'Pixel 7']) {
-  test(device + ': background and music start, topic covers finish, then details and remaining content load before music EOF', {timeout:90000}, async () => {
+  test(device + ': music starts and covers finish before details; the animation loads only on entry', {timeout:90000}, async () => {
     const {context,page,errors,requests} = await makePage(device);
     const topicCovers = catalog.entries.filter(entry => entry.status === 'published' && entry.topic)
       .map(entry => entry.images[0]?.url).filter(Boolean);
@@ -516,7 +520,6 @@ for (const device of ['Desktop Chrome', 'Pixel 7']) {
         held.push(route);
       });
       await Promise.all([
-        page.waitForRequest(request => topicBackground.test(new URL(request.url()).pathname)),
         page.waitForRequest(request => new URL(request.url()).pathname === topicAudio),
         page.goto(base+'/prints/', {waitUntil:'domcontentloaded'})
       ]);
@@ -531,21 +534,19 @@ for (const device of ['Desktop Chrome', 'Pixel 7']) {
       assert.deepEqual(requests.filter(url => url.startsWith('/prints/detail/')), [], 'details raced topic covers');
       const secondaryImages = new Set(catalog.entries.flatMap(entry => entry.images.slice(1).map(image => image.url)));
       assert.deepEqual(requests.filter(url => secondaryImages.has(url) || url.endsWith('.glb')), [], 'remaining assets raced topic covers');
-      // Downloads for the HTML background and the music must not hold the detail queue.
+      // A pending native audio stream must not hold the detail queue.
       const detailStarted = page.waitForRequest(request => new URL(request.url()).pathname.startsWith('/prints/detail/'));
       coversReleased = true;
       await Promise.all(held.map(route => route.continue()));
       await detailStarted;
-      releaseBackground();
       await page.waitForFunction(() => window.__workshopPreloadStatus?.complete, null, {timeout:15000});
       assert.equal(await page.evaluate(() => window.__workshopScope.topicCoversReady), true);
       for (const cover of topicCovers) {
         assert.equal(requests.filter(url => url === cover).length, 1, 'topic cover fetched again in the remaining queue');
       }
-      const background = backgroundPath(requests);
+      assert.deepEqual(requests.filter(url => topicBackground.test(url)), []);
       const firstDetail = requests.findIndex(url => url.startsWith('/prints/detail/'));
-      assert.ok(requests.indexOf(background) < requests.indexOf(heldPath));
-      assert.ok(firstDetail > requests.indexOf(background));
+      assert.ok(firstDetail > requests.indexOf(heldPath));
       assert.ok(firstDetail > requests.indexOf(topicAudio));
       assert.ok(requests.some(url => url.endsWith('.glb')));
       await page.evaluate(url => {
@@ -554,6 +555,8 @@ for (const device of ['Desktop Chrome', 'Pixel 7']) {
         window.__preheatedMusic.addEventListener('loadstart', () => window.__streamReloads++);
       }, base + topicAudio);
       await page.locator('[data-catalog-topic]').click();
+      await page.locator('[data-topic-item]').first().waitFor();
+      releaseBackground();
       await checkBackground(page, requests);
       await page.waitForFunction(() => {
         const music = document.querySelector('[data-topic-music]');

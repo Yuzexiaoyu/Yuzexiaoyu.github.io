@@ -1,0 +1,25 @@
+{{ $dataSource := .dataSource }}
+{{ $topic := .topic }}
+{{ $hideEmpty := .hideEmpty }}
+    <section class="wk-shell wk-topic-items" id="topic-items" aria-label="专题物品">
+      <div class="wk-grid" data-topic-grid aria-live="polite">
+        {{ if and (eq $dataSource "static") (fileExists "static/workshop/catalog.json") }}
+          {{ $snapshot := readFile "static/workshop/catalog.json" | transform.Unmarshal }}
+          {{ range $index, $entry := where (where $snapshot.entries "status" "published") "topic" $topic }}
+            <a class="wk-card" data-workshop-item data-topic-item="{{ .id }}" data-entry-kind="{{ .kind }}"
+               href="{{ "prints/detail/" | relURL }}?id={{ .id | urlquery }}&amp;from={{ $topic | urlquery }}" style="--card-index:{{ $index }}">
+              <div class="wk-card-image">
+                {{ range first 1 .images }}
+                  <img crossorigin="anonymous" src="{{ (strings.TrimPrefix "/" .url) | absURL }}" alt="" loading="{{ if lt $index 2 }}eager{{ else }}lazy{{ end }}" fetchpriority="{{ if lt $index 2 }}high{{ else }}auto{{ end }}" decoding="async">
+                {{ end }}
+                {{ if .is_demo }}<span class="wk-badge">演示内容</span>{{ end }}
+              </div>
+              <div class="wk-card-info"><div><h3>{{ .name }}</h3></div>
+                {{ if eq $topic "expedition-33" }}<div class="exp33-price-line"><span>售价</span><span class="wk-card-price">{{ partial "workshop/card-price.html" . }}</span></div>
+                {{ else }}<span class="wk-card-price">{{ partial "workshop/card-price.html" . }}</span>{{ end }}
+              </div>
+            </a>
+          {{ else }}{{ if not $hideEmpty }}<p class="wk-topic-status">暂无上架物品</p>{{ end }}{{ end }}
+        {{ else }}<p class="wk-topic-status">正在读取物品…</p>{{ end }}
+      </div>
+    </section>

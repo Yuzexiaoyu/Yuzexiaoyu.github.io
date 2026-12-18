@@ -658,12 +658,22 @@
 
 ## 33号远征队专题动态背景
 
-2026-12-15 起，专题使用 `assets/prints/expedition-33/Dusk33-4K-Autoplay.html`。Hugo 根据文件内容生成带指纹的地址。工坊入口和专题页通过 `data-topic-background` 指向同一份资源。预加载只下载文件，进入专题后再由独立 iframe 运行 WebGL 2 或 Canvas 动画。禁用脚本时显示同一场景的静态图。
+2026-12-17 起，专题使用《暮海 · 回澜》`assets/prints/expedition-33/Dusk33-4K-Swell.html`。Hugo 根据文件内容生成带指纹的地址。只有打开专题才下载，由无同源权限的沙箱 iframe 运行 WebGL 2 或 Canvas 动画，不受系统减少动态设置影响，不显示静态备用图。
 
-站内副本读取最后一次可见性变化，避免 iframe 初次出现时同时收到隐藏与显示通知而暂停。配乐独立播放。具体顺序见[预加载流程](preload-sequence.md)。
+离开专题卸载 iframe；下次进入复用已下载的背景，不让首页预热拉取这份 4K 素材。配乐仍独立播放。具体顺序见[预加载流程](preload-sequence.md)。
 
 ### 历史版本
 
 专题 `/prints/expedition-33/` 的循环背景取自 MotionBGS 的 4K 桌面动态壁纸（3840 × 2160 MP4）。[MotionBGS · Clair Obscur: Expedition 33 Live Wallpaper](https://motionbgs.com/clair-obscur)
 
 工坊使用 2 倍速、静音循环版本。桌面保留 3840 × 2160 画面。手机竖屏从桌面成片的 `(1380, 8)` 开始裁出 1206 × 2144，再缩放为 1080 × 1920（9∶16）。移动端优先播放 H.264/MP4，桌面优先播放 AV1/WebM。专题播放器内联启动，可在工坊主脚本与目录未加载时播放。媒体源失败后按支持的格式重试，CDN 均失败时使用主站 MP4。产物位于 `static/prints/expedition-33/`，文件名为 `scene-loop-4k-2x.*` 和 `scene-loop-portrait-2x.*`。
+
+## 魔法少女小圆专题
+
+入口沿用工坊目录的圆角和标题卡片结构，封面取自《轮回之庭》实际渲染的静帧。小圆主页面不叠加两侧遮罩，未上架任何物品时不显示占位文字。专题路径为 `/prints/madoka/`。本地管理可将物品归到「魔法少女小圆专题」；本次未生成商品数据。
+
+进入时先在沙箱 iframe 中播放《魔女的巡游》。从第一帧开始计满一秒，进度条仅走本地计时。加载页播放并撕开时露出随页面预缓存的 1600×900 静帧 `Requiem-Luna-IV-Still.webp`；背景《轮回之庭》只先下载字节，背景 iframe 要等加载页隐藏后才启动，场景首帧就绪后淡入并接管指针。这样着色器编译和大纹理上传不会冻结加载动画。背景失败时保留静帧并提示，仍可返回。离开专题会卸载两层。专题页 HTML 与 33 共用 Swup 预加载路径；只在实际打开工坊目录并完成关键封面后预取《魔女的巡游》，悬停、聚焦、触摸或按下可提前发起，列表中不创建动画 iframe。进专题复用同一指纹 URL 的在途请求、Blob 或浏览器缓存。首页不预取专题页、加载页、静帧或背景；4.23 MB 主背景只在进入专题、入场素材就绪后开始下载。
+
+两份动画的内嵌纹理使用 Windows-1252 紧凑封装。指纹资源按原始字节保存，实际 iframe 使用明确字符编码的 Blob，仅允许运行哈希核验的脚本和本地图像。背景解码使用本地 Blob Worker，不开放网络、同源或顶层导航权限。加载页的三张纹理像素处理也改用 Blob Worker；撕开动画走内置 Canvas 2D 路径，不再在播放期间预编译额外的 WebGL 撕裂着色器。背景首次准备大型图层、纹理及着色器时仍拆成小段，但只在加载页隐藏后执行，中间让出浏览器的绘制机会；原有画面和撕幕后首帧检查不变。专题整页的指针坐标通过专用消息端口转成场景坐标，保留背景的移动、点击和长按效果，不拦截页面链接、按钮或滚动。
+
+2026-12-18：`scripts/verify-workshop-madoka.cjs` 11 项、`verify-workshop-topic.cjs` 25 项、`verify-workshop-full-preload.cjs` 21 项、`verify-workshop-preload-scope.cjs` 4 项、`verify-mobile-preload.cjs` 13 项通过；本地数据源（`workshop-local`）的目录点击与直接进入均正常，加载页播放期间背景 iframe 不启动，背景在加载页结束后初始化。

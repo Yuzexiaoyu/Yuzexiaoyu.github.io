@@ -43,11 +43,18 @@
         <p class="wk-empty wk-catalog-loading" data-catalog-status><span>正在打开工坊…</span></p>
       </div>
       {{ with .Site.GetPage "/page/expedition-33" }}
-        {{ $background := resources.Get .Params.background | fingerprint }}
-        <a class="wk-card wk-topic-card" data-catalog-topic href="{{ .RelPermalink }}" data-topic-background="{{ $background.RelPermalink }}">
+        <a class="wk-card wk-topic-card" data-catalog-topic data-workshop-topic-link="expedition-33" href="{{ .RelPermalink }}">
           <div class="wk-card-image"><img crossorigin="anonymous" src="{{ .Params.cover | absURL }}" width="500" height="400" alt="" loading="eager" fetchpriority="high" decoding="async"></div>
           <div class="wk-card-info"><h2>{{ .Title }}</h2></div>
           {{ partial "workshop/expedition-music.html" . }}
+        </a>
+      {{ end }}
+      {{ with .Site.GetPage "/page/madoka" }}
+        {{ $cover := resources.Get .Params.cover | fingerprint }}
+        {{ $intro := resources.Get .Params.loading | fingerprint }}
+        <a class="wk-card wk-topic-card" data-workshop-topic-link="madoka" data-topic-intro-preload="{{ $intro.RelPermalink }}" href="{{ .RelPermalink }}">
+          <div class="wk-card-image"><img crossorigin="anonymous" src="{{ $cover.RelPermalink }}" width="500" height="400" alt="" loading="lazy" decoding="async"></div>
+          <div class="wk-card-info"><h2>{{ .Title }}</h2></div>
         </a>
       {{ end }}
     </div>

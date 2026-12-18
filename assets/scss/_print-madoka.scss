@@ -1,0 +1,36 @@
+body.template-workshop {
+  [data-topic="madoka"] {
+    --topic-bg: #180e2b;
+
+    #madoka-topic-title {
+      margin: 20px 0 0;
+      color: #fff1df;
+      font-family: "Songti SC", "Noto Serif CJK SC", SimSun, serif;
+      font-size: clamp(24px, 4vw, 40px);
+      text-shadow: 0 2px 12px #17091e;
+    }
+
+    .wk-topic-wallpaper { background: #180e2b; }
+    .wk-topic-still {
+      position: absolute;
+      inset: 0;
+      background-position: center;
+      background-size: cover;
+      background-repeat: no-repeat;
+      pointer-events: none;
+    }
+    .wk-topic-wallpaper > iframe[data-topic-background] {
+      opacity: 0;
+      transition: opacity .6s ease;
+      &.is-ready { opacity: 1; }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      .wk-topic-wallpaper > iframe[data-topic-background] { transition: none; }
+    }
+    .wk-topic-wallpaper .wk-topic-loading-frame[hidden] { display: none; }
+    .wk-topic-scene:not(:has(> .wk-topic-inline:not([hidden]))) > .wk-topic-wallpaper::after,
+    .wk-topic-wallpaper:has(> .wk-topic-loading-frame:not([hidden]))::after { display: none; }
+    .wk-topic-wallpaper > iframe { pointer-events: none; }
+    [data-topic-back-workshop] { color: #fff1df; text-shadow: 0 2px 8px #17091e; }
+  }
+}

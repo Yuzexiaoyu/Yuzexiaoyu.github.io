@@ -138,7 +138,9 @@ async function topic(root: HTMLElement, signal: AbortSignal, addToCart: AddToCar
     const items = topicEntries(entries, topicId);
     renderCards(grid, items, true);
     w.WorkshopIntro?.refresh?.(root);
-    if (!items.length) grid.innerHTML = '<p class="wk-topic-status">暂无上架物品</p>';
+    if (!items.length && !root.hasAttribute('data-topic-hide-empty')) {
+      grid.innerHTML = '<p class="wk-topic-status">暂无上架物品</p>';
+    }
     bindTopicDetails(root, grid, items, signal, addToCart);
   } catch (error) {
     if (!signal.aborted && !abortError(error)) {

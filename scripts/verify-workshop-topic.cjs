@@ -9,7 +9,7 @@ let browser;
 before(async () => { browser = await chromium.launch({channel:'chrome', ignoreDefaultArgs:['--hide-scrollbars']}); });
 after(async () => { await browser?.close(); });
 
-const backgroundURL = /\/prints\/expedition-33\/Dusk33-4K-Autoplay(?:\.[a-f\d]+)?\.html$/i;
+const backgroundURL = /\/prints\/expedition-33\/Dusk33-4K-Swell(?:\.[a-f\d]+)?\.html$/i;
 const frameSelector = 'iframe[data-topic-background]';
 
 async function backgroundReady(page) {
@@ -23,7 +23,7 @@ function trackBackground(page) {
   const requests = [];
   page.on('request', request => {
     const path = new URL(request.url()).pathname;
-    if (backgroundURL.test(path) || path.startsWith('/prints/expedition-33/scene-loop')) requests.push(path);
+    if (backgroundURL.test(path) || path.startsWith('/prints/expedition-33/scene-loop') || path.includes('/dusk33-still.')) requests.push(path);
   });
   return requests;
 }
@@ -212,14 +212,16 @@ test('a vertical drag rotates the mobile model and its edge still scrolls the pa
   } finally { await page.close(); }
 });
 
-test('desktop renders the animated Dusk scene without requesting the old wallpaper', async () => {
-  const page = await browser.newPage();
+test('desktop animates Dusk even with reduced motion and never requests a still', async () => {
+  const page = await browser.newPage({reducedMotion:'reduce'});
   const requests = trackBackground(page);
   try {
     await page.goto(topic);
     const scene = await backgroundReady(page);
     const frame = page.locator(frameSelector);
     assert.equal(await frame.getAttribute('sandbox'), 'allow-scripts');
+    assert.equal(await frame.getAttribute('referrerpolicy'), 'no-referrer');
+    assert.equal(await frame.evaluate(el => el.contentDocument === null), true);
     assert.equal(await frame.evaluate(el => getComputedStyle(el).pointerEvents), 'none');
     assert.equal(requests.length, 1);
     assert.match(requests[0], backgroundURL);
@@ -236,8 +238,8 @@ test('desktop renders the animated Dusk scene without requesting the old wallpap
         return sample.toDataURL();
       }
       const start = snapshot();
-      for (let i = 0; i < 12; i++) {
-        await new Promise(requestAnimationFrame);
+      for (let i = 0; i < 15; i++) {
+        await new Promise(resolve => setTimeout(resolve, 80));
         if (snapshot() !== start) return true;
       }
       return false;
@@ -513,29 +515,34 @@ test('the workshop lists one Malorian card and its detail has no link to the oth
   } finally { await page.close(); }
 });
 
-test('home warms one Dusk document and reuses it across workshop visits', async () => {
+test('Dusk downloads only on first topic entry and is reused without keeping a frame alive', async () => {
   const page = await browser.newPage(devices['Pixel 7']);
   const requests = trackBackground(page);
   try {
-    const [response] = await Promise.all([
-      page.waitForResponse(backgroundURL),
-      page.goto(base+'/',{waitUntil:'domcontentloaded'})
-    ]);
-    assert.equal(response.request().resourceType(), 'fetch');
-    assert.ok(response.ok());
-    await page.waitForFunction(url => !!window.__workshopResources.get(url)?.url, response.url());
-    const cached = await page.evaluate(url => window.__workshopResources.get(url).url, response.url());
-    assert.match(cached, /^blob:/);
+    await page.goto(base+'/', {waitUntil:'domcontentloaded'});
+    await page.waitForFunction(() => window.__workshopPreloadStatus?.complete, null, {timeout:60000});
+    assert.deepEqual(requests, []);
     assert.equal(await page.locator(frameSelector).count(), 0);
     await page.locator('.m-home-track [aria-hidden="false"] .home-pinned-card .article-image a').tap();
     const link = page.locator('[data-catalog-topic]');
+    let cached, sourcePath;
     for (let visit = 0; visit < 2; visit++) {
       await link.focus();
+      assert.equal(requests.length, visit ? 1 : 0);
+      const pending = visit === 0 ? page.waitForResponse(backgroundURL) : null;
       await link.tap();
       await backgroundReady(page);
+      if (pending) {
+        const response = await pending;
+        assert.equal(response.request().resourceType(), 'fetch');
+        assert.ok(response.ok());
+        cached = await page.evaluate(url => window.__workshopResources.get(url)?.url, response.url());
+        sourcePath = new URL(response.url()).pathname;
+        assert.match(cached, /^blob:/);
+      }
       const frame = await page.locator(frameSelector).elementHandle();
-      assert.equal(await frame.getAttribute('src'), cached);
-      assert.deepEqual(requests, [new URL(response.url()).pathname]);
+      assert.equal(await frame.getAttribute('src'), cached + '#quality=low&fps=30');
+      assert.deepEqual(requests, [sourcePath]);
       await page.waitForFunction(() => {
         const music = document.querySelector('[data-topic-music]');
         return music && !music.paused && music.currentTime > .2;
@@ -543,7 +550,7 @@ test('home warms one Dusk document and reuses it across workshop visits', async 
       const music = await page.locator('[data-topic-music]').elementHandle();
       await page.locator('[data-topic-back-workshop]').tap();
       await link.waitFor();
-      assert.ok(await frame.evaluate(el => !el.isConnected));
+      assert.ok(await frame.evaluate(el => !el.isConnected && !el.hasAttribute('src')));
       assert.ok(await music.evaluate(el => el.paused));
     }
   } finally { await page.close(); }
@@ -600,7 +607,7 @@ for (const device of ['Desktop Chrome', 'Pixel 7']) {
   }
 }
 
-test('the catalog shares an unfinished background request with an explicit topic visit', async () => {
+test('a topic visit does not block its cards while the animation download is unfinished', async () => {
   const page = await browser.newPage(devices['Pixel 7']);
   const requests = trackBackground(page);
   let release;
@@ -610,14 +617,14 @@ test('the catalog shares an unfinished background request with an explicit topic
       await held;
       await route.continue().catch(() => {});
     });
-    const [request] = await Promise.all([
-      page.waitForRequest(backgroundURL),
-      page.goto(base+'/prints/', {waitUntil:'domcontentloaded'})
-    ]);
-    assert.equal(request.resourceType(), 'fetch');
-    assert.ok(await page.evaluate(() => window.__workshopScope.catalogImagesReady));
+    await page.goto(base+'/prints/', {waitUntil:'domcontentloaded'});
+    await page.waitForFunction(() => window.__workshopScope.catalogImagesReady);
+    const card = page.locator('[data-catalog-topic]');
+    await card.focus();
+    assert.deepEqual(requests, []);
     assert.equal(await page.locator(frameSelector).count(), 0);
-    await page.locator('[data-catalog-topic]').tap();
+    const [request] = await Promise.all([page.waitForRequest(backgroundURL), card.tap()]);
+    assert.equal(request.resourceType(), 'fetch');
     await page.waitForURL(topic);
     await page.locator('[data-topic-item]').first().waitFor();
     release();
@@ -627,14 +634,13 @@ test('the catalog shares an unfinished background request with an explicit topic
   } finally { release(); await page.close(); }
 });
 
-test('topic cards are visible on direct entry without JavaScript', async () => {
+test('topic cards stay visible without JavaScript or a static background', async () => {
   const page = await browser.newPage({javaScriptEnabled:false});
+  const requests = trackBackground(page);
   try {
-    const [poster] = await Promise.all([
-      page.waitForResponse(response => response.url().includes('/dusk33-still.')),
-      page.goto(topic, {waitUntil:'domcontentloaded'})
-    ]);
-    assert.ok(poster.ok());
+    await page.goto(topic, {waitUntil:'load'});
+    assert.deepEqual(requests, []);
+    assert.equal(await page.locator(frameSelector).getAttribute('src'), null);
     const cards = page.locator('[data-topic-item]');
     assert.ok(await cards.count() >= 2);
     assert.ok(await cards.evaluateAll(nodes => nodes.every(card =>
@@ -644,7 +650,7 @@ test('topic cards are visible on direct entry without JavaScript', async () => {
 
 async function sampleCardEntrance(page, start = 0) {
   const sample = await page.waitForFunction(start => {
-    const cards = [...document.querySelectorAll('.wk-grid > .wk-card, [data-catalog-entries] > .wk-card')];
+    const cards = [...document.querySelectorAll('.wk-grid > .wk-card:not([data-workshop-topic-link="madoka"]), [data-catalog-entries] > .wk-card')];
     if (cards.length !== 2) return;
     const animated = cards.slice(start);
     const styles = animated.map(card => getComputedStyle(card));
@@ -718,7 +724,7 @@ test('the workshop topic is usable while its catalog and bundle requests are sti
     assert.equal(await lead.locator('.wk-card-price').textContent(), '¥60起');
     await page.waitForFunction(()=>document.querySelector('[data-catalog-lead] img')?.naturalWidth>0);
     assert.match(await lead.getAttribute('href'),/\/prints\/detail\/\?id=/);
-    await page.locator('.wk-topic-card').tap();
+    await page.locator('[data-catalog-topic]').tap();
     await backgroundReady(page);
     await page.waitForFunction(()=>document.querySelector('[data-topic-music]')?.currentTime>.2);
     assert.match(await page.locator('[data-topic-music]').evaluate(audio=>audio.currentSrc),/\/lumiere-aac-v3\.m4a$/);

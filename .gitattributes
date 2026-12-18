@@ -1,2 +1,4 @@
 # Content-addressed public assets must retain their exact bytes on every OS.
 static/workshop/media/* -text
+# Packed HTML includes windows-1252 texture bytes; preserve it as binary.
+assets/prints/madoka/*-Compact.html -text -diff

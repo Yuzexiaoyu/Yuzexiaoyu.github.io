@@ -4,10 +4,11 @@ const path = require('node:path');
 const assert = require('node:assert/strict');
 const {chromium, devices} = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
 const base = process.argv[2] || 'http://127.0.0.1:13147';
-const topicBackground = /^\/prints\/expedition-33\/Dusk33-4K-Autoplay(?:\.[a-f\d]+)?\.html$/i;
+const topicBackground = /^\/prints\/expedition-33\/Dusk33-4K-Swell(?:\.[a-f\d]+)?\.html$/i;
 const isBackground = request => topicBackground.test(new URL(request.url).pathname);
 function checkBackgroundRequests(requests) {
-  assert.deepEqual(requests.filter(isBackground).map(request => request.type), ['Fetch']);
+  assert.deepEqual(requests.filter(isBackground), []);
+  assert.deepEqual(requests.filter(request => request.url.includes('/dusk33-still.')), []);
   assert.deepEqual(requests.filter(request => request.url.includes('/prints/expedition-33/scene-loop')), []);
 }
 const out = process.argv[3] || '.local/mobile-preload-2026-11-18/checks';
@@ -195,23 +196,22 @@ async function ready(page, targets) {
         releaseBatch();
         await page.waitForFunction(()=>window.__preloadAudit.requests.length>0);
         checkBackgroundRequests(requests);
-        assert.ok(requests.findIndex(workshopPage)>=0 && requests.findIndex(workshopPage)<requests.findIndex(isBackground));
         const firstArticle = requests.findIndex(article);
-        assert.ok(firstArticle>requests.findIndex(isBackground));
+        assert.ok(requests.findIndex(workshopPage)>=0 && firstArticle>requests.findIndex(workshopPage));
         const beforeArticles = requests.slice(0,firstArticle).map(r=>new URL(r.url).pathname);
         for (const file of initial) assert.equal(beforeArticles.filter(p=>p===file).length,1,file);
         const cardCovers = await page.evaluate(()=>{
           const html = window.swup.cache.get('/prints/').html;
           const catalog = new DOMParser().parseFromString(html,'text/html');
-          return [...catalog.querySelectorAll('[data-workshop="catalog"] .wk-card-image img[src]')]
+          return [...catalog.querySelectorAll('[data-workshop="catalog"] .wk-card-image img[src][loading="eager"]')]
             .map(img=>new URL(img.getAttribute('src'),location.href).pathname);
         });
         assert.deepEqual(initial.slice(3).sort(),cardCovers.sort());
         assert.deepEqual(errors,[]);
-        return {parallelWorkshopRequests:initial.length,workshopBeforeArticles:true,backgroundAfterCatalog:true,failedCover:!!device};
+        return {parallelWorkshopRequests:initial.length,workshopBeforeArticles:true,noSpeculativeBackground:true,failedCover:!!device};
       } finally {release();releaseBatch();await context.close();}
     });
-    await check('one stalled cover defers the topic background until it loads; home is fetched once before navigation', async () => {
+    await check('one stalled cover does not start an animation download; home is fetched once before navigation', async () => {
       const {context,page,requests,errors} = await create('Pixel 7');
       let releaseCover;
       const held = new Promise(resolve=>{releaseCover=resolve;});
@@ -226,10 +226,9 @@ async function ready(page, targets) {
         assert.ok(!requests.some(isBackground));
         const homeRequests = requests.filter(request=>request.url===base+'/');
         assert.deepEqual(homeRequests.map(request=>request.type),['Document']);
-        const background = page.waitForRequest(request=>topicBackground.test(new URL(request.url()).pathname));
         releaseCover();
         await page.waitForFunction(selector=>document.querySelector(selector)?.naturalWidth>0,cover);
-        await background;
+        await page.waitForFunction(()=>window.__workshopPreloadStatus?.complete,null,{timeout:60000});
         await page.evaluate(()=>{window.__sameHomeDocument = true;});
         await page.locator('.m-home-track [aria-hidden="false"] .home-pinned-card .article-image a').tap();
         await page.locator('[data-workshop="catalog"]').waitFor();
@@ -238,7 +237,7 @@ async function ready(page, targets) {
         assert.equal(await page.evaluate(()=>window.__sameHomeDocument),true);
         checkBackgroundRequests(requests);
         assert.deepEqual(errors,[]);
-        return {initialHomeRequests:homeRequests.length,coverLoadedBeforeBackground:true,swupBack:true};
+        return {initialHomeRequests:homeRequests.length,noSpeculativeBackground:true,swupBack:true};
       } finally {releaseCover();await context.close();}
     });
     await check('navigation cancels queued article work; failed preload retries on return', async () => {

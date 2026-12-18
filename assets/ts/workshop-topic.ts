@@ -1,10 +1,12 @@
 import {bindTopicMusic, primeTopicMusic} from './workshop-topic-music';
 import {canPreload} from './preload-policy';
 import {originalResource, warmResource} from './workshop-resources';
+import {packedSceneType, playTopicIntro, warmTopicIntro} from './workshop-topic-intro';
+import {renderMadokaScene} from './workshop-madoka-scene';
 
 let mounted: HTMLElement | null = null;
 let controller: AbortController | undefined;
-let catalog: {root: HTMLElement; card: HTMLAnchorElement | null; events: AbortController} | undefined;
+let catalog: {root: HTMLElement; events: AbortController} | undefined;
 
 // This module is already in the head, before the full workshop bundle arrives.
 // Keep the first attempts so the regular queue can retry each failure just once.
@@ -23,55 +25,86 @@ function startCatalogPreload() {
 
 export type CatalogBatch = ReturnType<typeof startCatalogPreload>;
 
-function warmBackground(card: HTMLAnchorElement) {
-  const source = card.dataset.topicBackground;
-  if (source) void warmResource(source).catch(() => {});
-}
-
 function warmTopicPage(card: HTMLAnchorElement) {
   const swup = (window as any).swup;
   const path = card.pathname + card.search;
+  if (card.dataset.topicIntroPreload) (window as any).__workshopScope?.topicPages?.add(card.pathname);
   if (swup?.cache.get(path)) return;
   void swup?.preload?.(path)?.then((page: {html: string} | undefined) => {
-    if (page && !page.html.includes('data-topic-background')) swup.cache.delete(path);
+    if (page && !/<iframe\b[^>]*\bdata-topic-background\s*=/i.test(page.html)) {
+      swup.cache.delete(path);
+    }
   }).catch(() => {});
+}
+
+function afterCatalogCovers(root: HTMLElement, signal: AbortSignal, ready: () => void) {
+  const covers = [...root.querySelectorAll<HTMLImageElement>('img[fetchpriority="high"]')];
+  let settled = false, requested = false;
+  let pending: number | undefined;
+  const idle = typeof window.requestIdleCallback === 'function';
+  const mayStart = () => settled && !requested && !signal.aborted && root.isConnected && canPreload() &&
+    !(navigator as Navigator & {connection?: {saveData?: boolean}}).connection?.saveData;
+  function schedule() {
+    if (pending !== undefined || !mayStart()) return;
+    const run = () => {
+      pending = undefined;
+      if (!mayStart()) return;
+      requested = true;
+      ready();
+    };
+    pending = idle ? window.requestIdleCallback(run, {timeout:300}) : window.setTimeout(run,160);
+  }
+  document.addEventListener('visibilitychange', schedule, {signal});
+  window.addEventListener('online', schedule, {signal});
+  signal.addEventListener('abort', () => {
+    if (pending === undefined) return;
+    if (idle) cancelIdleCallback(pending);
+    else clearTimeout(pending);
+  }, {once:true});
+  void Promise.all(covers.map(image => image.decode().catch(() => {}))).then(() => {
+    settled = true;
+    schedule();
+  });
 }
 
 function prepareCatalog(root: HTMLElement) {
   if (catalog?.root === root) return;
-  const card = root.querySelector<HTMLAnchorElement>('[data-catalog-topic]');
+  const cards = root.querySelectorAll<HTMLAnchorElement>('[data-workshop-topic-link]');
   const events = new AbortController();
   const {signal} = events;
-  catalog = {root, card, events};
+  catalog = {root, events};
   primeTopicMusic(root, signal);
-  if (!card) return;
 
-  const onIntent = () => {
-    if (!canPreload() || !(window as any).__workshopScope.catalogImagesReady) return;
-    warmTopicPage(card);
-    warmBackground(card);
-  };
-  for (const event of ['pointerenter', 'focusin', 'touchstart']) {
-    card.addEventListener(event, onIntent, {signal, passive: true});
-  }
-  card.addEventListener('click', event => {
-    if (!event.defaultPrevented && event.button === 0 && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey) {
-      warmBackground(card);
+  const introCards = [...cards].filter(card => card.dataset.topicIntroPreload);
+  if (introCards.length) afterCatalogCovers(root, signal, () => {
+    for (const card of introCards) {
+      void warmTopicIntro(card.dataset.topicIntroPreload!, 'low').catch(() => {});
+      warmTopicPage(card);
     }
-  }, {signal});
+  });
+
+  for (const card of cards) {
+    const onIntent = () => {
+      if (!canPreload()) return;
+      const intro = card.dataset.topicIntroPreload;
+      if (intro) void warmTopicIntro(intro).catch(() => {});
+      if (intro || (window as any).__workshopScope.catalogImagesReady) warmTopicPage(card);
+    };
+    const intents = ['pointerenter', 'focusin', 'touchstart'];
+    if (card.dataset.topicIntroPreload) intents.push('pointerdown');
+    for (const event of intents) {
+      card.addEventListener(event, onIntent, {signal, passive: true});
+    }
+  }
 }
 
-function destroy(nextUrl?: string) {
+function destroy() {
   controller?.abort();
+  mounted?.querySelector('iframe[data-topic-background]')?.removeAttribute('src');
   controller = undefined;
   mounted = null;
-  const nextPath = nextUrl && new URL(nextUrl, document.baseURI).pathname;
-  if (catalog) {
-    catalog.events.abort();
-    // An explicit navigation starts the media alongside HTML even on a slow connection.
-    if (catalog.card && catalog.card.pathname === nextPath) warmBackground(catalog.card);
-    catalog = undefined;
-  }
+  catalog?.events.abort();
+  catalog = undefined;
 }
 
 function mount(root: HTMLElement) {
@@ -92,10 +125,37 @@ function mount(root: HTMLElement) {
   const source = frame?.dataset.topicBackground;
   if (!frame || !source) return;
 
-  // Only a real visit creates the rendering context. Reuse even an in-flight preload.
-  void warmResource(source).catch(() => source).then(url => {
-    if (!signal.aborted && frame.isConnected) frame.src = url;
-  });
+  // Heavy scene files are never downloaded speculatively. Leaving the topic cancels the mount.
+  const active = () => !signal.aborted && frame.isConnected;
+  const options = frame.dataset.topicEncoding === 'windows-1252' ? {type:packedSceneType, signal} : undefined;
+  let background: Promise<string | null> | undefined;
+  const requestBackground = () => background ??= warmResource(source, options)
+    .catch(() => active() ? warmResource(source, options) : null)
+    .catch(() => null);
+  const intro = root.querySelector<HTMLIFrameElement>('iframe[data-topic-intro]');
+  if (intro) {
+    // A full-page back/forward visit remounts the intro as well as a Swup visit.
+    window.addEventListener('pagehide', destroy, {signal, once: true});
+    // Download the background bytes while the loader plays, but keep its scene
+    // paused until the loader is gone. Its shader compilation and large texture
+    // uploads would otherwise stall the loader's animation.
+    const onIntroMounted = () => { if (active()) void requestBackground(); };
+    void playTopicIntro(intro, signal, onIntroMounted).then(async () => {
+      if (!active()) return;
+      const url = await requestBackground();
+      if (!active()) return;
+      if (url && await renderMadokaScene(frame, url, signal)) return;
+      if (!active()) return;
+      const status = root.querySelector<HTMLElement>('[data-topic-background-status]');
+      if (status) status.hidden = false;
+    });
+  } else {
+    void requestBackground().then(url => {
+      if (!url || !active()) return;
+      const mobile = (window as any).__isMobileUI?.() || matchMedia('(max-width: 680px)').matches;
+      frame.src = mobile ? url + '#quality=low&fps=30' : url;
+    });
+  }
 }
 
 (window as any).WorkshopTopic = {mount, destroy, prepareCatalog, startCatalogPreload};

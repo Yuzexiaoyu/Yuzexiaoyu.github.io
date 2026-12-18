@@ -1,5 +1,6 @@
 // All bundles share these promises and object URLs across Swup navigation.
 // Consumers wait for an in-flight download instead of issuing a second request.
+type ResourceOptions = {type?: string; signal?: AbortSignal; priority?: 'high' | 'auto' | 'low'};
 type Resource = {promise: Promise<string>; url?: string; start: () => void};
 const w = window as any;
 const resources: Map<string, Resource> = w.__workshopResources ??= new Map();
@@ -25,7 +26,7 @@ export function pendingResource(url: string): Promise<string> | undefined {
   return resources.get(originalResource(url))?.promise;
 }
 
-export function reserveResource(url: string): void {
+export function reserveResource(url: string, options?: ResourceOptions): void {
   const key = originalResource(url);
   if (resources.has(key)) return;
   let started = false;
@@ -35,9 +36,13 @@ export function reserveResource(url: string): void {
       if (started) return;
       started = true;
       void (async () => {
-        const response = await fetch(key, {cache: 'force-cache', signal: AbortSignal.timeout(60000)});
+        const timeout = AbortSignal.timeout(60000);
+        const signal = options?.signal ? AbortSignal.any([timeout, options.signal]) : timeout;
+        const response = await fetch(key, {cache: 'force-cache', signal, priority: options?.priority});
         if (!response.ok) throw new Error(`Workshop resource failed: ${response.status}`);
-        const objectUrl = URL.createObjectURL(await response.blob());
+        const blob = await response.blob();
+        // Packed HTML declares its own byte encoding, even if the host defaults to UTF-8.
+        const objectUrl = URL.createObjectURL(options?.type ? new Blob([blob], {type: options.type}) : blob);
         originals.set(objectUrl, key);
         entry.url = objectUrl;
         resolve(objectUrl);
@@ -53,8 +58,8 @@ export function reserveResource(url: string): void {
   resources.set(key, entry);
 }
 
-export function warmResource(url: string): Promise<string> {
-  reserveResource(url);
+export function warmResource(url: string, options?: ResourceOptions): Promise<string> {
+  reserveResource(url, options);
   const entry = resources.get(originalResource(url))!;
   entry.start();
   return entry.promise;

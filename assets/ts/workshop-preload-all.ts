@@ -40,7 +40,6 @@ export function preloadEntireWorkshop(source: string, batch?: CatalogBatch): Pro
     const topicCovers = new Set<string>();
     const topicAudio = new Set<string>();
     const productVideos = new Map<string, Asset>();
-    const backgrounds = new Set<string>();
     const topicPages: Set<string> = w.__workshopScope.topicPages = new Set<string>();
     const fallbacks = new Map<string, string>();
     const pages = new Set<string>(['/prints/']);
@@ -97,7 +96,8 @@ export function preloadEntireWorkshop(source: string, batch?: CatalogBatch): Pro
         const root = parsed.querySelector(`[data-workshop="${kind}"]`);
         if (!root) { swup.cache.delete(path); throw new Error('Invalid workshop page'); }
         if (path === '/prints/') {
-          root.querySelectorAll<HTMLAnchorElement>('a[data-catalog-topic]').forEach(link => {
+          // Every topic card shares the same HTML preload path as Expedition 33.
+          root.querySelectorAll<HTMLAnchorElement>('a[data-catalog-topic], a[data-workshop-topic-link]').forEach(link => {
             const url = new URL(link.getAttribute('href')!, location.origin);
             if (w.__workshopScope.isWorkshop(url.href)) addTopic(url.pathname);
           });
@@ -118,12 +118,6 @@ export function preloadEntireWorkshop(source: string, batch?: CatalogBatch): Pro
           const key = originalResource(audio.getAttribute('src')!);
           urls.add(key);
           topicAudio.add(key);
-        });
-        root.querySelectorAll<HTMLElement>('[data-topic-background]').forEach(element => {
-          const url = element.dataset.topicBackground;
-          if (!url) return;
-          add(url);
-          backgrounds.add(originalResource(url));
         });
         const module = parsed.querySelector<HTMLTemplateElement>('[data-expedition-imprint]')?.dataset.expeditionImprint;
         if (module) components.push(() => import(module));
@@ -165,12 +159,11 @@ export function preloadEntireWorkshop(source: string, batch?: CatalogBatch): Pro
     }
     await Promise.all(Array.from({length: 6}, run));
     w.__workshopScope.catalogImagesReady = true;
-    // Discover the scene, music and covers before starting any detail downloads.
+    // Discover topic music and covers before starting any detail downloads.
     for (const path of topicPages) enqueuePage(path);
     await Promise.all(Array.from({length: 6}, run));
     await whenVisibleOnline();
-    // Start the HTML download alongside music. Covers can load while it is in flight.
-    const scenes = Array.from(backgrounds, url => attempt(() => warmResource(url)));
+    // The full animation is loaded only by an active topic visit.
     for (const url of topicAudio) tasks.push(() => startStream(url, 'audio'));
     await Promise.all(Array.from({length: 6}, run));
     w.__workshopScope.topicMediaStarted = true;
@@ -181,13 +174,13 @@ export function preloadEntireWorkshop(source: string, batch?: CatalogBatch): Pro
     w.__workshopScope.topicCoversReady = true;
     for (const path of pages) if (path !== '/prints/' && !topicPages.has(path)) enqueuePage(path);
     await Promise.all(Array.from({length: 6}, run));
-    for (const url of urls) if (!catalogImages.has(url) && !topicCovers.has(url) && !topicAudio.has(url) && !backgrounds.has(url)) {
+    for (const url of urls) if (!catalogImages.has(url) && !topicCovers.has(url) && !topicAudio.has(url)) {
       tasks.push(() => warmResourceWithFallback(url, fallbacks.get(url)));
     }
     for (const asset of productVideos.values()) tasks.push(() => warmProductVideo(asset));
     tasks.push(...components);
     if (catalog.entries.some(entry => entry.model)) tasks.push(() => w.WorkshopApp.loadViewer());
-    await Promise.all([...scenes, ...Array.from({length: 6}, run)]);
+    await Promise.all(Array.from({length: 6}, run));
     complete = failures === 0;
     w.__workshopPreloadStatus = {complete, failures, resources: urls.size + productVideos.size,
       pages: pages.size, streaming: topicAudio.size + productVideos.size};

@@ -1,0 +1,30 @@
+{{ define "body-class" }}template-workshop{{ end }}
+{{ define "left-sidebar" }}<!-- Workshop uses its own navigation. -->{{ end }}
+{{ define "right-sidebar" }}{{ end }}
+{{ define "main" }}
+{{ $dataSource := .Site.Params.workshop.dataSource | default "static" }}
+{{ $background := resources.Get .Params.background | fingerprint }}
+{{ $loading := resources.Get .Params.loading | fingerprint }}
+{{ $still := resources.Get .Params.still | fingerprint }}
+<div class="wk-topic" data-workshop="topic" data-topic="madoka" data-topic-hide-empty data-workshop-source="{{ $dataSource }}">
+  <article class="wk-topic-scene" aria-labelledby="madoka-topic-title">
+    <div class="wk-topic-wallpaper" aria-hidden="true">
+      <div class="wk-topic-still" style="background-image:url('{{ $still.RelPermalink }}')"></div>
+      <iframe data-topic-background="{{ $background.RelPermalink }}" data-topic-encoding="windows-1252" title="魔法少女小圆 · 轮回之庭" tabindex="-1" sandbox="allow-scripts" referrerpolicy="no-referrer"></iframe>
+      <iframe class="wk-topic-loading-frame" data-topic-intro="{{ $loading.RelPermalink }}" title="魔法少女小圆 · 魔女的巡游" tabindex="-1" sandbox="allow-scripts" referrerpolicy="no-referrer" hidden></iframe>
+    </div>
+    <div class="wk-shell wk-topic-inner">
+      <div class="wk-breadcrumb">
+        <a href="{{ "prints/" | relURL }}" data-topic-back-workshop>← 返回工坊</a>
+      </div>
+      <h1 id="madoka-topic-title">{{ .Title }}</h1>
+      <p class="wk-topic-status" role="status" data-topic-background-status hidden>动态背景暂未加载，可以返回工坊后重新进入。</p>
+    </div>
+    {{ partial "workshop/topic-items.html" (dict "dataSource" $dataSource "topic" "madoka" "hideEmpty" true) }}
+    {{ partial "workshop/topic-inline.html" . }}
+  </article>
+  {{ partial "workshop/topic-dialog.html" . }}
+  {{ partial "workshop/cart.html" . }}
+</div>
+<script>window.__runWorkshop?.();</script>
+{{ end }}
