@@ -3,8 +3,8 @@
 {{ define "right-sidebar" }}{{ end }}
 {{ define "main" }}
 {{ $dataSource := .Site.Params.workshop.dataSource | default "static" }}
-{{ $background := resources.Get .Params.background | fingerprint }}
-{{ $loading := resources.Get .Params.loading | fingerprint }}
+{{ $background := partial "workshop/madoka-pack.html" .Params.background }}
+{{ $loading := partial "workshop/madoka-pack.html" .Params.loading }}
 {{ $still := resources.Get .Params.still | fingerprint }}
 <div class="wk-topic" data-workshop="topic" data-topic="madoka" data-topic-hide-empty data-workshop-source="{{ $dataSource }}">
   <article class="wk-topic-scene" aria-labelledby="madoka-topic-title">

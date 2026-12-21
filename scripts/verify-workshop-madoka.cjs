@@ -1,5 +1,7 @@
 /* Run against a local Hugo build with the URL as argv[2] (default port 28373). */
 const assert = require('node:assert/strict');
+const {readFileSync} = require('node:fs');
+const {join} = require('node:path');
 const {after,before,test} = require('node:test');
 const {chromium,devices} = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
 const base = process.argv[2] || 'http://127.0.0.1:28373';
@@ -8,8 +10,8 @@ const catalog = base + '/prints/';
 const intro = 'iframe[data-topic-intro]';
 const backdrop = 'iframe[data-topic-background]';
 const musicPath = '/prints/madoka/sis-puella-magica.m4a';
-const loaderFile = /\/prints\/madoka\/Carrousel-Compact\.[a-f\d]+\.html$/;
-const backgroundFile = /\/prints\/madoka\/Requiem-Luna-IV-4K-Compact\.[a-f\d]+\.html$/;
+const loaderFile = /\/prints\/madoka\/Carrousel-Compact\.[a-f\d]+\.bin$/;
+const backgroundFile = /\/prints\/madoka\/Requiem-Luna-IV-4K-Compact\.[a-f\d]+\.bin$/;
 const stillFile = /\/prints\/madoka\/Requiem-Luna-IV-Still\.[a-f\d]+\.webp$/;
 let browser;
 before(async () => {browser=await chromium.launch({channel:process.env.BROWSER_CHANNEL || 'chrome'});});
@@ -82,6 +84,26 @@ async function watchTear(page) {
     }).observe(document,{subtree:true,attributeFilter:['data-tear-progress','data-clock-mode']});
   });
 }
+
+test('Madoka serves packed textures unchanged outside the HTML pipeline', async () => {
+  const context = await browser.newContext({javaScriptEnabled:false});
+  try {
+    const page = await context.newPage();
+    await page.goto(topic,{waitUntil:'domcontentloaded'});
+    for (const [selector,attr,pattern,source] of [
+      [intro,'data-topic-intro',loaderFile,'Carrousel-Compact.html'],
+      [backdrop,'data-topic-background',backgroundFile,'Requiem-Luna-IV-4K-Compact.html']
+    ]) {
+      const url = new URL(await page.locator(selector).getAttribute(attr),base).href;
+      assert.match(url,pattern);
+      const response = await context.request.get(url);
+      assert.equal(response.status(),200);
+      assert.doesNotMatch(response.headers()['content-type'] || '',/^text\//i);
+      const original = readFileSync(join(__dirname,'../assets/prints/madoka',source));
+      assert.ok((await response.body()).equals(original),source+' changed in transit');
+    }
+  } finally {await context.close();}
+});
 
 test('Madoka uses the same entrance card geometry as Expedition on desktop and mobile', {timeout:30000}, async () => {
   for (const viewport of [{width:1440,height:800},{width:412,height:820}]) {

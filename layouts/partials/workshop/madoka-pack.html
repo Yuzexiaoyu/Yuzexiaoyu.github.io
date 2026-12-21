@@ -1,0 +1,5 @@
+{{- /* Packed textures contain arbitrary bytes. Serve as binary so HTML
+       processors cannot transcode them before the sandbox sets windows-1252. */ -}}
+{{- $target := printf "%s.bin" (strings.TrimSuffix ".html" .) -}}
+{{- $pack := resources.Get . | resources.Copy $target | fingerprint -}}
+{{- return $pack -}}
