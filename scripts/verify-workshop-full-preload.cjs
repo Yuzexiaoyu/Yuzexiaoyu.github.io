@@ -10,7 +10,7 @@ const base = 'http://127.0.0.1:48216';
 const cdn = 'https://cdn.yuzexiaoyu.space';
 const topicBackground = /^\/prints\/expedition-33\/Dusk33-4K-Swell(?:\.[a-f\d]+)?\.html$/i;
 const expeditionIntro = /^\/prints\/expedition-33\/PetalFarewell\.[a-f\d]+\.html$/;
-const expeditionPoster = /^\/prints\/expedition-33\/intro-(wide|tall)\.[a-f\d]+\.avif$/;
+const topicPoster = /\/prints\/(?:madoka|expedition-33)\/intro-(?:wide|tall)\b/;
 const topicAudio = '/prints/expedition-33/lumiere-aac-v3.m4a';
 const catalog = JSON.parse(fs.readFileSync(path.join(root, 'workshop/catalog.json')));
 const mime = {'.html':'text/html','.js':'text/javascript','.css':'text/css','.json':'application/json','.webp':'image/webp','.png':'image/png','.jpg':'image/jpeg','.svg':'image/svg+xml','.mp4':'video/mp4','.webm':'video/webm','.m4a':'audio/mp4','.mp3':'audio/mpeg','.glb':'model/gltf-binary','.woff2':'font/woff2'};
@@ -132,8 +132,9 @@ for (const device of ['Desktop Chrome','Pixel 7']) {
       assert.equal(status.failures, 0, JSON.stringify(status));
       assert.equal(status.complete, true);
       assert.equal(requests.filter(url=>/workshop-cover-layered-fish.*\.webp$/.test(url)).length,1,
-        'first fish cover preload and displayed image must share one request');
-      if (device === 'Pixel 7') assert.deepEqual(requests.filter(url=>/workshop-fish-pose-[2-5].*\.webp$/.test(url)),[]);
+        'fish cover preload and displayed image must share one request');
+      assert.deepEqual(requests.filter(url=>url.includes('workshop-fish-pose-')),[]);
+      assert.equal(await page.locator('.home-workshop-link:visible img').count(),1);
       const keys = await page.evaluate(() => [...window.__workshopResources.keys()]);
       const mediaOrigin = device === 'Pixel 7' ? cdn : base;
       for (const entry of catalog.entries.filter(e=>e.status==='published')) {
@@ -165,7 +166,7 @@ for (const device of ['Desktop Chrome','Pixel 7']) {
       await page.evaluate(url=>window.__firstVideo=window.__workshopStreams.get(url),videoSource);
       assert.ok(keys.every(url => !topicBackground.test(new URL(url).pathname)));
       assert.deepEqual(requests.filter(url => topicBackground.test(url)), [], 'home fetched the topic animation');
-      assert.deepEqual(requests.filter(url => expeditionIntro.test(url) || expeditionPoster.test(url)), []);
+      assert.deepEqual(requests.filter(url => expeditionIntro.test(url) || topicPoster.test(url)), []);
       const before = requests.length;
       const cdnBefore = cdnRequests.length;
       await page.evaluate(() => window.swup.navigate('/prints/'));
@@ -190,11 +191,9 @@ for (const device of ['Desktop Chrome','Pixel 7']) {
       assert.equal(await page.locator('[data-stage-video]').getAttribute('src'),videoSource);
       assert.ok(await page.evaluate(()=>window.__firstVideo===document.querySelector('[data-stage-video]')));
       assert.equal(requests.filter(url=>expeditionIntro.test(url)).length,1);
-      const posters=requests.filter(url=>expeditionPoster.test(url));
-      assert.equal(posters.length,1);
-      assert.ok(posters[0].includes(device==='Pixel 7' ? 'intro-tall' : 'intro-wide'));
+      assert.deepEqual([...requests,...cdnRequests].filter(url=>topicPoster.test(url)),[]);
       const extra = requests.slice(before).filter(url=>base+url!==videoSource && !topicBackground.test(url) &&
-        !expeditionIntro.test(url) && !expeditionPoster.test(url) && (/^\/prints\/(?:detail\/|expedition-33\/|$)|^\/workshop\/media\//.test(url)));
+        !expeditionIntro.test(url) && (/^\/prints\/(?:detail\/|expedition-33\/|$)|^\/workshop\/media\//.test(url)));
       assert.deepEqual(extra,[], 'navigation fetched warmed content again');
       assert.deepEqual(cdnRequests.slice(cdnBefore).filter(url=>url!==videoSource), [], 'navigation fetched CDN media again');
       if (device === 'Pixel 7') assert.deepEqual(requests.filter(url=>url.startsWith('/workshop/media/')), []);
@@ -396,10 +395,10 @@ test('cover completion gates workshop; a click shares a pending media request; o
   } finally {await context.close();}
 });
 
-test('home loads one fish cover; four hover frames wait for the entire workshop even on hover', {timeout:90000}, async () => {
+test('home keeps one fixed fish cover before and after workshop preload, including on hover', {timeout:90000}, async () => {
   const {context,page,errors,requests} = await makePage('Desktop Chrome');
   const held = [];
-  const frameRequests = () => requests.filter(url=>/workshop-fish-pose-[2-5].*\.webp$/.test(url));
+  const frameRequests = () => requests.filter(url=>url.includes('workshop-fish-pose-'));
   let released = false;
   try {
     // A final-phase model holds the workshop open after all catalog images finish.
@@ -410,7 +409,11 @@ test('home loads one fish cover; four hover frames wait for the entire workshop 
     });
     await page.goto(base+'/', {waitUntil:'domcontentloaded'});
     await page.waitForFunction(() => window.__workshopScope.topicMediaStarted);
-    await page.locator('.home-workshop-link').filter({visible:true}).hover();
+    const card = page.locator('.home-workshop-link:visible');
+    const cover = card.locator('img');
+    const src = await cover.evaluate(image=>image.currentSrc);
+    assert.match(src,/workshop-cover-layered-fish\..*\.webp$/);
+    await card.hover();
     await page.waitForTimeout(400);
     assert.ok(held.length, 'a remaining workshop resource must still be loading');
     assert.equal(requests.filter(url=>/workshop-cover-layered-fish.*\.webp$/.test(url)).length,1);
@@ -418,9 +421,13 @@ test('home loads one fish cover; four hover frames wait for the entire workshop 
     released = true;
     await Promise.all(held.map(route=>route.continue()));
     await page.waitForFunction(() => window.__workshopPreloadStatus?.complete);
-    await page.waitForFunction(() => document.querySelector('.home-workshop-link[data-swim-state="ready"]'));
-    assert.equal(new Set(frameRequests()).size,4, 'four remaining fish frames did not load');
-    assert.equal(frameRequests().length,4, 'a fish frame loaded more than once');
+    await page.mouse.move(0,0);
+    await card.hover();
+    await page.waitForTimeout(550);
+    assert.equal(await cover.count(),1);
+    assert.equal(await cover.evaluate(image=>image.currentSrc),src);
+    assert.equal(requests.filter(url=>url.includes('workshop-cover-layered-fish')).length,1);
+    assert.deepEqual(frameRequests(),[], 'hover or preload completion requested another fish image');
     const qr = await page.evaluate(url => window.__workshopResources.get(new URL(url,document.baseURI).href)?.url,
       catalog.settings.qq_image.url);
     assert.ok(catalog.settings.qq_image.url.endsWith('.webp'));

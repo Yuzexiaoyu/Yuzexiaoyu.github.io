@@ -20,7 +20,7 @@ function startFarewell() {
   const smooth = n => (n=clamp(n),n*n*(3-2*n));
 
   let dissolve, light, view, raf=0, stamp=null, elapsed=0, progress=0, erosion=0;
-  let started=false, painted=false, finished=false, minimum=false, ready=false;
+  let timing, ceiling=0, painted=false, finished=false, minimum=false, ready=false;
   let opening=null, atOpening=null;
   function layout() {
     const w=innerWidth,h=innerHeight;
@@ -42,7 +42,7 @@ function startFarewell() {
   }
 
   function schedule() {
-    if (!raf && dissolve && started && !finished && !document.hidden) raf=requestAnimationFrame(frame);
+    if (!raf && dissolve && timing && !finished && !document.hidden) raf=requestAnimationFrame(frame);
   }
   function finish(event) {
     finished=true;
@@ -53,17 +53,18 @@ function startFarewell() {
     raf=0;
     if (finished || document.hidden) return;
     if (!view) { layout(); schedule(); return; }
-    // A slow first WebGL compile in the sea frame must not erase half the
-    // silhouette in one refresh. Only the art clock is capped, never bytes.
-    const dt=stamp===null ? 0 : min(.065,max(0,now-stamp)/1000);
+    // A slow shader compile must not skip a stretch of the bar or silhouette.
+    const dt=stamp===null ? 0 : min(timing.maxStep,max(0,now-stamp)/1000);
     stamp=now;
     elapsed+=dt;
-    if (!minimum && elapsed>=1) {
+    const step=min(dt,max(0,elapsed-timing.hold));
+    update(min(ceiling,progress+step*100/timing.duration));
+    if (!minimum && elapsed>=timing.hold+timing.duration) {
       minimum=true;
       send('madoka-loader-minimum');
     }
-    if (minimum && ready && opening===null) {
-      opening=elapsed+.14;
+    if (minimum && ready && progress===ceiling && opening===null) {
+      opening=elapsed+timing.lead;
       send({madokaOpening:performance.timeOrigin+now});
     }
     const exit=opening===null?-1:elapsed-opening;
@@ -71,11 +72,9 @@ function startFarewell() {
       atOpening=erosion;
       send('madoka-loader-tear-start');
     }
-    // Bytes set the waiting pose, never the other way around. Even a cache hit
-    // should let the scarf, shoulder and coat come apart in separate beats.
+    // Keep the core of the figure until the sea can be revealed.
     if (atOpening===null) {
-      const target=min(.10+.45*progress/100,.03+elapsed*.29);
-      erosion=max(erosion,min(target,erosion+dt*.46));
+      erosion=.55*progress/100;
     } else {
       erosion=atOpening+(1-atOpening)*clamp(exit/1.37);
     }
@@ -94,22 +93,27 @@ function startFarewell() {
     else schedule();
   }
   function update(value) {
+    if (value===progress) return;
+    bar.style.width=value+'%';
+    const percent=Math.floor(value);
+    if (percent!==Math.floor(progress)) {
+      meter.setAttribute('aria-valuenow',percent);
+      text.textContent=percent+'%';
+    }
     progress=value;
-    meter.setAttribute('aria-valuenow',value);
-    bar.style.width=text.textContent=value+'%';
   }
   addEventListener('message',event=>{
     if (event.source!==parent || event.origin!==host) return;
     const data=event.data;
-    if (data==='madoka-loader-start') {
+    if (data?.madokaStart && !timing) {
       if (finished) { send('madoka-loader-failed'); return; }
-      started=true;
+      timing=data.madokaStart;
       layout();
       schedule();
     }
     if (ready) return;
-    if (Number.isInteger(data?.madokaProgress) && data.madokaProgress>=0 && data.madokaProgress<100) update(data.madokaProgress);
-    if (data==='madoka-loader-reveal') { update(100); ready=true; }
+    if (Number.isInteger(data?.madokaProgress) && data.madokaProgress>=0 && data.madokaProgress<100) ceiling=data.madokaProgress;
+    if (data==='madoka-loader-reveal') { ceiling=100; ready=true; }
     if (data==='madoka-loader-fallback') ready=true;
   });
   addEventListener('resize',layout);

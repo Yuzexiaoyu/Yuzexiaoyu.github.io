@@ -57,6 +57,38 @@ function waitForEvent(page, type, count=1) {
   return page.waitForFunction(({type,count}) => window.loaderEvents.filter(x=>x.type===type).length>=count, {type,count});
 }
 
+// Sample in the sandbox after each actual paint callback. Polling from the
+// parent can miss a cached scene jumping directly from zero to completion.
+async function watchMeter(page) {
+  await page.addInitScript(()=>{
+    if (window===top) return;
+    const raf=window.requestAnimationFrame.bind(window);
+    window.meterFrames=[];
+    window.requestAnimationFrame=draw=>raf(now=>{
+      draw(now);
+      const meter=document.querySelector('#luna, #meter');
+      if (meter) window.meterFrames.push([now,Number(meter.getAttribute('aria-valuenow'))]);
+    });
+  });
+}
+
+async function assertMeter(page,instant) {
+  const frames=await page.frameLocator(intro).locator('[role=progressbar]').evaluate(()=>window.meterFrames);
+  assert.equal(frames[0][1],0);
+  assert.equal(frames.at(-1)[1],100);
+  let elapsed=0;
+  for(let i=1;i<frames.length;i++) {
+    const [now,value]=frames[i], [last,prior]=frames[i-1];
+    elapsed+=Math.min(65,now-last);
+    assert.ok(value>=prior && value-prior<=4, 'meter jumped from '+prior+' to '+value);
+    if(instant) {
+      const expected=Math.min(100,Math.max(0,(elapsed-100)/18));
+      assert.ok(Math.abs(value-expected)<=1.01, value+'% at '+elapsed+' ms, expected '+expected+'%');
+    }
+  }
+  assert.ok(elapsed>=2039, 'tear started too early at '+elapsed+' ms');
+}
+
 // Observe these milestones in the page. Polling across both sandboxes can
 // take longer than the tear itself on a software renderer.
 async function watchTear(page) {
@@ -156,6 +188,41 @@ test('catalog downloads the intro during hover but waits for the zoom before pai
   } finally {release();await context.close();}
 });
 
+for (const [name,path,loader] of [
+  ['Madoka',topic,loaderFile],
+  ['Expedition 33',base+'/prints/expedition-33/',/\/PetalFarewell\.[a-f\d]+\.html$/]
+]) test(name+' plays linearly from zero without a poster even when the scene finishes first', async () => {
+  const {context,page,pageErrors} = await prepare({viewport:{width:1280,height:720}});
+  let release;
+  const held = new Promise(resolve=>{release=resolve;});
+  const images = [];
+  page.on('request',r=>{
+    // The catalog warms its shared Dusk card via fetch on either topic.
+    // Using it as a wallpaper would trigger a separate image request.
+    if (/\/intro-(wide|tall)\b/.test(r.url()) || stillFile.test(r.url()) ||
+        (r.resourceType()==='image' && r.url().endsWith('/dusk33-cover.webp'))) images.push(r.url());
+  });
+  try {
+    await watchMeter(page);
+    await page.route(loader,async route=>{await held;await route.continue().catch(()=>{});});
+    await page.goto(path,{waitUntil:'domcontentloaded'});
+    const wallpaper = page.locator('.wk-topic-wallpaper');
+    await page.waitForFunction(()=>document.querySelector('[data-topic-background]')?.classList.contains('is-ready'));
+    assert.equal(await wallpaper.locator('picture,img').count(),0);
+    assert.ok(await wallpaper.locator('.wk-topic-still').isHidden());
+    assert.equal(await wallpaper.evaluate(el=>getComputedStyle(el).opacity),'0');
+    await page.setViewportSize({width:390,height:844});
+    release();
+    await waitForEvent(page,'madoka-loader-ready');
+    assert.equal(await wallpaper.evaluate(el=>getComputedStyle(el).opacity),'1');
+    assert.ok(await page.locator(intro).isVisible());
+    await waitForEvent(page,'madoka-loader-tear-start');
+    await assertMeter(page,true);
+    assert.deepEqual(images,[]);
+    assert.deepEqual(pageErrors,[]);
+  } finally {release();await context.close();}
+});
+
 test('catalog prepares a paused intro and reuses its live sandbox when supported', {timeout:30000}, async () => {
   const {context,page,requests,pageErrors} = await prepare({viewport:{width:1280,height:800}});
   try {
@@ -188,7 +255,7 @@ test('catalog prepares a paused intro and reuses its live sandbox when supported
     assert.equal(await page.locator(intro).getAttribute('sandbox'),'allow-scripts');
     assert.equal(await page.locator(intro).evaluate(el=>el.contentDocument === null && getComputedStyle(el).pointerEvents==='none'),true);
     if (standby) assert.ok(await page.locator(intro).evaluate(el=>el===window.preparedIntro));
-    assert.equal(await page.locator('.wk-topic-poster').isVisible(),false);
+    assert.equal(await page.locator('.wk-topic-wallpaper').evaluate(el=>getComputedStyle(el).opacity),'1');
     assert.equal(await page.locator('.wk-topic-still').evaluate(el=>getComputedStyle(el).backgroundImage.includes('Requiem-Luna-IV-Still')),true);
     // Confirm real user input changes the live scene *through* the opening.
     await page.waitForFunction(()=>window.tear.split && window.tear.modes.length && document.querySelector('[data-topic-background]').classList.contains('is-ready'));
@@ -336,7 +403,7 @@ test('entry reuses a slow in-flight intro request across Swup navigation', {time
     assert.equal(requests.filter(url=>loaderFile.test(url)).length,1);
     await page.waitForFunction(()=>document.querySelector('iframe[data-topic-background]')?.src.startsWith('blob:'));
     assert.equal(requests.filter(url=>backgroundFile.test(url)).length,1);
-    assert.equal(await page.locator('.wk-topic-poster').isVisible(),true);
+    assert.equal(await page.locator('.wk-topic-wallpaper').evaluate(el=>getComputedStyle(el).opacity),'0');
     // An early click must reach the background even before its worker is ready.
     await page.mouse.click(160,320);
     await page.frameLocator(backdrop).locator('#garden[data-clock-mode="night"]').waitFor();
@@ -436,6 +503,7 @@ for (const [name,url,asset,meter] of [
   const {context,page,requests,pageErrors}=await prepare();
   try {
     // Deliver real packed bytes in controlled chunks, without a Content-Length.
+    await watchMeter(page);
     await page.addInitScript(asset=>{
       if(window!==top)return;
       const fetch=window.fetch.bind(window);
@@ -495,6 +563,7 @@ for (const [name,url,asset,meter] of [
     await at(100);
     assert.ok(await page.locator(backdrop).evaluate(el=>el.classList.contains('is-ready')));
     await waitForEvent(page,'madoka-loader-tear-start');
+    await assertMeter(page,false);
     assert.equal(transfers.length,1);
     assert.deepEqual(pageErrors,[]);
   } finally {await context.close();}
@@ -522,13 +591,18 @@ test('mobile keeps animating on a slow response and accepts touch during the tea
     assert.equal(await page.locator(backdrop).getAttribute('src'),null);
     assert.ok(await page.locator('[data-topic-back-workshop]').isVisible());
     assert.ok(requests.some(url=>backgroundFile.test(url)));
+    // Slow downloads alone must not start a second, static background request.
+    await page.waitForTimeout(2600);
+    assert.equal(requests.some(url=>stillFile.test(url)),false);
     release();
+    // A high-refresh display can paint hundreds of frames as the meter fills.
+    await waitForEvent(page,'madoka-loader-tear-start');
     const crack = curtain.evaluate(async root=>{
-      for(let i=0;i<400;i++) {
+      while(!root.hidden) {
         await new Promise(requestAnimationFrame);
-        if(root.hidden) return false;
         const progress=Number(root.dataset.tearProgress || 0);
-        if(progress<.82 || progress>1.4) continue;
+        if(root.hidden || progress>1.4) break;
+        if(progress<.82) continue;
         // Each side moves on the compositor. Sample both in viewport coordinates.
         const sheets=[...root.querySelectorAll('canvas')];
         if(sheets.length!==2 || sheets.some(el=>Math.max(el.width,el.height)!==3840)) return false;

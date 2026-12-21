@@ -110,9 +110,7 @@ export function preloadEntireWorkshop(source: string, batch?: CatalogBatch): Pro
         }
         root.querySelectorAll('[data-topic-grid] [data-topic-item] img[src]')
           .forEach(image => addTopicCover(image.getAttribute('src')));
-        // Let <picture> select the entrance poster on the actual visit.
-        // Preloading its fallback here downloads the wide poster even on phones.
-        root.querySelectorAll('img[src]:not(.wk-topic-poster img)').forEach(image => add(image.getAttribute('src')));
+        root.querySelectorAll('img[src]').forEach(image => add(image.getAttribute('src')));
         root.querySelectorAll('template').forEach(template => {
           template.content.querySelectorAll('img[src]').forEach(image => add(image.getAttribute('src')));
         });

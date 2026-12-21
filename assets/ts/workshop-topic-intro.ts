@@ -2,6 +2,10 @@ import {warmResource} from './workshop-resources';
 
 export const packedSceneType = 'text/html;charset=windows-1252';
 
+// Seconds of visible playback. Each sandbox advances its meter and artwork
+// together on its own paint clock, even if the scene was ready before entry.
+const introTiming = {hold: 0.1, duration: 1.8, maxStep: 0.065, lead: 0.14};
+
 function warmTopicIntro(source: string, priority: 'high' | 'low' = 'high'): Promise<string> {
   return warmResource(source, {type: packedSceneType, priority});
 }
@@ -9,6 +13,7 @@ function warmTopicIntro(source: string, priority: 'high' | 'low' = 'high'): Prom
 // Swup replaces <body>. A paused sandbox outside it can be moved into the
 // wallpaper without reloading its document on browsers with atomic DOM moves.
 const prepared = new Map<string, HTMLIFrameElement>();
+const paintedStandby = new WeakSet<HTMLIFrameElement>();
 
 export function discardTopicIntro(next = '') {
   const destination = next && new URL(next, location.href).pathname;
@@ -41,6 +46,12 @@ export async function prepareTopicIntro(card: HTMLAnchorElement, signal: AbortSi
   // Keep a normal-sized viewport so the browser can decode and paint the
   // exact first frame without running the timeline or intercepting input.
   frame.style.cssText = 'position:fixed;inset:0;width:100%;height:100%;border:0;opacity:0;pointer-events:none';
+  // Standby means that the first frame has already been drawn, not just fetched.
+  window.addEventListener('message', event => {
+    if (event.origin === 'null' && event.source === frame.contentWindow && event.data === 'madoka-loader-standby') {
+      paintedStandby.add(frame);
+    }
+  }, {signal});
   frame.src = url;
   prepared.set(url, frame);
   document.documentElement.append(frame);
@@ -57,64 +68,68 @@ export async function playTopicIntro(
     startMusic?.();
     return startScene(() => {});
   }
-  const poster = slot.parentElement!.querySelector<HTMLElement>('.wk-topic-poster');
-  const still = slot.parentElement!.querySelector<HTMLElement>('.wk-topic-still');
-  const background = slot.parentElement!.querySelector<HTMLIFrameElement>('iframe[data-topic-background]');
-  if (poster) poster.hidden = false;
+  const wallpaper = slot.parentElement!;
+  const still = wallpaper.querySelector<HTMLElement>('.wk-topic-still');
+  const background = wallpaper.querySelector<HTMLIFrameElement>('iframe[data-topic-background]');
+  const showWallpaper = () => wallpaper.classList.remove('is-preparing');
+  wallpaper.classList.add('is-preparing');
   if (still) still.hidden = true;
   let frame = slot;
   let done = false, painted = false, opening = false;
   let ready: boolean | undefined;
-  // A prepared sandbox may replace the slot after the download has started.
-  // Replay the latest percentage when it paints. Only a ready scene gets 100%.
+  // Bytes only raise the ceiling. A retry must never rewind the animation.
   let progress = 0;
   const sendProgress = () => frame.contentWindow?.postMessage({madokaProgress: progress}, '*');
   const scene = startScene(fraction => {
     if (done || ready !== undefined) return;
     const next = Math.min(99, Math.floor(fraction * 100));
-    if (next === progress) return;
+    if (next <= progress) return;
     progress = next;
     if (painted) sendProgress();
   });
   await new Promise<void>(resolve => {
     const showStill = () => { if (still && !signal.aborted) still.hidden = false; };
-    const stillTimer = window.setTimeout(showStill, 2500);
-    // Guard loader startup and exit. The background has its own network and
-    // renderer timeouts, so a slow transfer must not trigger an early reveal.
-    let watchdog = window.setTimeout(finish, 12000);
+    // The animation clock pauses in a background tab. Guard only visible
+    // startup and exit, leaving network waits to the scene's own timeouts.
+    let watchdog: number;
+    function watchAnimation() {
+      clearTimeout(watchdog);
+      if (!document.hidden && (!painted || ready !== undefined)) watchdog = window.setTimeout(finish, 12000);
+    }
+    document.addEventListener('visibilitychange', watchAnimation);
+    watchAnimation();
     function finish() {
       if (done) return;
       done = true;
       // A failed curtain can leave without ever sending the opening timestamp.
       if (ready) background?.contentWindow?.postMessage({madokaOpening: 0}, '*');
       clearTimeout(watchdog);
-      clearTimeout(stillTimer);
+      document.removeEventListener('visibilitychange', watchAnimation);
       if (!ready) showStill();
       window.removeEventListener('message', onSceneMessage);
       signal.removeEventListener('abort', finish);
-      if (poster) poster.hidden = true;
+      showWallpaper();
       frame.hidden = true;
       frame.removeAttribute('src');
       resolve();
     }
     function reveal() {
       if (done || !painted || ready === undefined) return;
-      watchdog = window.setTimeout(finish, 12000);
+      watchAnimation();
       frame.contentWindow?.postMessage(ready ? 'madoka-loader-reveal' : 'madoka-loader-fallback', '*');
     }
     function start() {
-      // Only the engraved horse needs the final display scale for filtering.
-      frame.contentWindow?.postMessage({madokaDpr: window.devicePixelRatio}, '*');
-      frame.contentWindow?.postMessage('madoka-loader-start', '*');
+      frame.contentWindow?.postMessage({madokaStart: introTiming, madokaDpr: window.devicePixelRatio}, '*');
     }
     function onSceneMessage(event: MessageEvent) {
       if (event.origin !== 'null' || event.source !== frame.contentWindow) return;
       if (event.data === 'madoka-loader-standby') {
+        showWallpaper();
         start();
       } else if (!painted && event.data === 'madoka-loader-ready') {
         painted = true;
         clearTimeout(watchdog);
-        if (poster) poster.hidden = true;
+        showWallpaper();
         if (ready === undefined) sendProgress();
         else reveal();
       } else if (painted && ready !== undefined && !opening && Number.isFinite(event.data?.madokaOpening)) {
@@ -132,7 +147,6 @@ export async function playTopicIntro(
     void scene.then(result => {
       if (done) return;
       ready = result;
-      clearTimeout(stillTimer);
       if (ready) {
         // Keep the painted frame and input port, but spare the GPU a second
         // 4K animation until the curtain announces its opening.
@@ -163,6 +177,7 @@ export async function playTopicIntro(
           frame.dataset.topicIntro = source;
           frame.removeAttribute('style');
           slot.remove();
+          if (paintedStandby.has(frame)) showWallpaper();
           start();
           return;
         }

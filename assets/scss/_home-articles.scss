@@ -168,29 +168,6 @@ section.home-article-list > .home-workshop-card {
         radial-gradient(ellipse at bottom right, rgba(12, 23, 78, .64), transparent 40%);
     }
   }
-
-  .home-workshop-frames { display: none; }
-
-  @media (hover: hover) and (pointer: fine) {
-    html:not([data-ui="mobile"]) & .home-workshop-link[data-swim-state="ready"]:hover .home-workshop-frames {
-      display: block;
-      position: absolute;
-      inset: 0;
-      z-index: 0;
-      pointer-events: none;
-      animation: homeWorkshopFrames 475ms steps(5, end) infinite;
-
-      // Slot zero is transparent, revealing the original cover beneath the strip.
-      @for $i from 1 through 4 {
-        img:nth-child(#{$i}) { top: $i * 100%; bottom: auto; }
-      }
-    }
-  }
-}
-
-@keyframes homeWorkshopFrames {
-  from { transform: translateY(0); }
-  to { transform: translateY(-500%); }
 }
 
 @keyframes articleReveal {

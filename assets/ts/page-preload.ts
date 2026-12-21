@@ -1,5 +1,4 @@
 import { canPreload, connection } from './preload-policy';
-import { loadWorkshopFrames } from './home-workshop-frames';
 
 type Task = () => Promise<unknown> | void;
 const w = window as any;
@@ -96,8 +95,6 @@ async function refresh(): Promise<void> {
   const current = mobile
     ? document.querySelector<HTMLElement>('.m-home-track [aria-hidden="false"]')
     : Array.from(document.querySelectorAll<HTMLElement>('main > .home-article-list')).find(el => el.style.display !== 'none') || null;
-  const workshopLink = current?.querySelector<HTMLElement>('.home-workshop-link');
-  if (workshopLink) void loadWorkshopFrames(workshopLink);
   if (!canPreload()) { clearQueue(); return; }
   if (page === document.body && group === current) return;
   clearQueue();
@@ -109,7 +106,7 @@ async function refresh(): Promise<void> {
   if (current && signal) {
     w.__workshopScope.priority = true;
     // Only visible card covers should hold up the page preload queue.
-    const images = current.querySelectorAll<HTMLImageElement>('.article-image img:not([data-frame-src])');
+    const images = current.querySelectorAll<HTMLImageElement>('.article-image img');
     const decoded = Promise.all(Array.from(images, image => {
       image.fetchPriority = 'high';
       image.loading = 'eager';
@@ -134,8 +131,6 @@ async function refresh(): Promise<void> {
   } else {
     w.__workshopScope.priority = false;
   }
-  // The first fish cover is already visible; only now fetch its four hover frames.
-  if (workshopLink) void loadWorkshopFrames(workshopLink);
   w.__runBlogPlayer?.();
   const articles = current?.querySelectorAll<HTMLAnchorElement>('.article-title a') || [];
   const menu = document.querySelectorAll<HTMLAnchorElement>(mobile ? '.m-navigation nav a[href]' : '#main-menu a[href]');
