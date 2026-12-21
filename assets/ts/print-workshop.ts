@@ -52,12 +52,10 @@ function entryCard(entry: Entry, index: number, inTopic = false): string {
   const badge = entry.is_demo ? '演示内容' : '';
   const heading = inTopic ? 'h3' : 'h2';
   const price = `<span class="wk-card-price">${entryCardPrice(entry)}</span>`;
-  const priceLine = inTopic && entry.topic === 'expedition-33'
-    ? `<div class="exp33-price-line"><span>售价</span>${price}</div>` : price;
   const leadCover = index < (inTopic ? 2 : 1);
   return `<a class="wk-card" data-workshop-item ${inTopic ? `data-topic-item="${e(entry.id)}" data-entry-kind="${e(entry.kind)}"` : ''} href="/prints/detail/?${e(query.toString())}" style="--card-index:${index}">
     <div class="wk-card-image"><img crossorigin="anonymous" ${resourceAttribute(entry.images[0]?.url)} alt="${e(entry.name)}" loading="${leadCover ? 'eager' : 'lazy'}" fetchpriority="${leadCover ? 'high' : 'low'}" decoding="async">${badge ? `<span class="wk-badge">${badge}</span>` : ''}</div>
-    <div class="wk-card-info"><div><${heading}>${e(entry.name)}</${heading}></div>${priceLine}</div>
+    <div class="wk-card-info"><div><${heading}>${e(entry.name)}</${heading}></div>${price}</div>
   </a>`;
 }
 
@@ -222,6 +220,8 @@ function bindTopicDetails(root: HTMLElement, grid: HTMLElement, items: Entry[], 
     const entry = entries.get(card?.dataset.topicItem);
     if (!card || !entry) return;
     event.preventDefault();
+    // The dialog can already be hidden while its close event is still queued.
+    if (active && dialog && !dialog.open) releaseDetail();
     if (active) return;
     if (!dialog) {
       listScrollTop = window.scrollY;
@@ -318,6 +318,10 @@ async function detail(root: HTMLElement, signal: AbortSignal, addToCart: AddToCa
       </div>`:'';
     const stockWeight=stockWeightLabel(entry);
     const stockInfill=fixedInfill==null?'':`<span aria-hidden="true">·</span><span>填充比例 <span data-infill-value>${e(fixedInfill)}%</span></span>`;
+    // A registered model-viewer starts rendering work even when hidden. Keep it
+    // inert above the animated sea until the visitor actually selects 3D.
+    const deferViewer = !!topicItem && expeditionItem && !!entry.model;
+    const viewerMarkup = entry.model ? `<model-viewer data-viewer ${expeditionItem?'data-topic-model':''} alt="${e(entry.name)}的三维预览" camera-controls touch-action="${mobile?'none':'pan-y'}" zoom-sensitivity="0.1" camera-orbit="${cameraOrbit}" max-camera-orbit="auto auto 400%" environment-image="neutral" shadow-intensity="0.7" exposure="1" interaction-prompt="none" loading="eager" reveal="auto" hidden></model-viewer>` : '';
     container.innerHTML=`<div class="wk-detail-grid"><div class="wk-gallery">
       <div class="wk-stage">
         ${videos.length?'<video class="wk-stage-video" data-stage-video hidden></video>':''}
@@ -325,7 +329,8 @@ async function detail(root: HTMLElement, signal: AbortSignal, addToCart: AddToCa
         <img class="wk-stage-image" data-stage-image crossorigin="anonymous" loading="eager" fetchpriority="high" decoding="async" ${resourceAttribute(cover?.url)} alt="${e(entry.name)}" ${videos.length||!cover?'hidden':''}>
         <span class="wk-photo-status" data-photo-status role="status" hidden></span>
         ${previews?'<p class="wk-color-placeholder" data-color-placeholder role="status" hidden></p>':''}
-        ${entry.model?`<model-viewer data-viewer ${expeditionItem?'data-topic-model':''} alt="${e(entry.name)}的三维预览" camera-controls touch-action="${mobile?'none':'pan-y'}" zoom-sensitivity="0.1" camera-orbit="${cameraOrbit}" max-camera-orbit="auto auto 400%" environment-image="neutral" shadow-intensity="0.7" exposure="1" interaction-prompt="none" loading="eager" reveal="auto" hidden></model-viewer><div class="wk-viewer-loading" data-viewer-loading hidden><span></span>正在打开 3D 预览</div><div class="wk-viewer-failed" data-viewer-failed hidden><p>3D 预览暂未加载，仍可浏览图片。</p><button type="button" class="wk-button wk-secondary" data-retry-viewer>重试 3D</button></div>`:''}
+        ${deferViewer ? `<template data-viewer-template>${viewerMarkup}</template>` : viewerMarkup}
+        ${entry.model?`<div class="wk-viewer-loading" data-viewer-loading hidden><span></span>正在打开 3D 预览</div><div class="wk-viewer-failed" data-viewer-failed hidden><p>3D 预览暂未加载，仍可浏览图片。</p><button type="button" class="wk-button wk-secondary" data-retry-viewer>重试 3D</button></div>`:''}
         ${mobile&&videos.length?mobileVideoBar:''}
         ${expeditionItem?'<span class="exp33-stage-frame" aria-hidden="true"></span>':''}
       </div>
@@ -369,7 +374,8 @@ async function detail(root: HTMLElement, signal: AbortSignal, addToCart: AddToCa
     bindResources(container);
     if (expeditionItem) root.dataset.expeditionDetail = entry.kind;
     if(!topicItem)w.WorkshopIntro?.refresh?.(root);
-    const viewer=container.querySelector<any>('[data-viewer]');
+    const viewerTemplate = container.querySelector<HTMLTemplateElement>('[data-viewer-template]');
+    const viewer = (viewerTemplate?.content ?? container).querySelector<any>('[data-viewer]');
     const stageImage=container.querySelector<HTMLImageElement>('[data-stage-image]')!;
     let stageVideo=container.querySelector<HTMLVideoElement>('[data-stage-video]');
     let videoPoster=cover?.url;
@@ -483,6 +489,7 @@ async function detail(root: HTMLElement, signal: AbortSignal, addToCart: AddToCa
       const source = modelUrl;
       if (!source || modelRequested || signal.aborted) return;
       modelRequested = true;
+      viewerTemplate?.replaceWith(viewer);
       Promise.all([loadViewer(), readyResource(source)]).then(([, preparedSource])=>{
         if (signal.aborted) return;
         if (retry) {
@@ -582,7 +589,7 @@ async function detail(root: HTMLElement, signal: AbortSignal, addToCart: AddToCa
       if(!videos.length&&photos.length)void galleryPhotos.select(0);
       if(stageVideo)playVideo(false);
     }
-    if (viewer) {
+    if (viewer && !deferViewer) {
       const prepareViewer = () => {
         if (!viewerFailed && !signal.aborted) openModel();
       };

@@ -11,39 +11,42 @@ function relayScenePointer(frame: HTMLIFrameElement, signal: AbortSignal) {
     if (queue.length >= 16) queue.shift();
     queue.push(data);
   };
-  let move: PointerEvent | undefined;
-  let raf = 0;
   const limit = (v: number) => Math.max(0, Math.min(1, v));
+  let mouseStamp = -Infinity, mouseX = 0, mouseY = 0;
   const send = (event: PointerEvent) => {
+    if (!event.isTrusted || !event.isPrimary) return;
+    const kind = event.type === 'pointerrawupdate' ? 'pointermove' : event.type;
+    if (kind === 'pointermove' && event.pointerType === 'mouse') {
+      // Raw and coalesced moves can report the same sample in either order.
+      if (event.timeStamp < mouseStamp ||
+          (event.timeStamp === mouseStamp && event.clientX === mouseX && event.clientY === mouseY)) return;
+      mouseStamp = event.timeStamp;
+      mouseX = event.clientX;
+      mouseY = event.clientY;
+    }
     const bounds = frame.getBoundingClientRect();
-    if (!bounds.width || !bounds.height || !event.isTrusted || !event.isPrimary) return;
-    post([event.type,
+    if (!bounds.width || !bounds.height) return;
+    post([kind,
       limit((event.clientX - bounds.left) / bounds.width),
       limit((event.clientY - bounds.top) / bounds.height),
       event.pointerId, event.pointerType, event.button, event.buttons]);
   };
-  const flush = () => {
-    if (raf) cancelAnimationFrame(raf);
-    raf = 0;
-    const event = move;
-    move = undefined;
-    if (event) send(event);
-  };
   const options = {capture:true, passive:true, signal};
-  window.addEventListener('pointermove', event => {
-    if (!event.isTrusted || !event.isPrimary) return;
-    move = event;
-    if (!raf) raf = requestAnimationFrame(flush);
-  }, options);
-  for (const kind of ['pointerdown', 'pointerup', 'pointercancel'] as const) {
-    window.addEventListener(kind, event => { flush(); send(event); }, options);
+  // The garden samples input on its own animation clock. Waiting for the
+  // curtain's frame here can leave it one refresh behind during a fast sweep.
+  if ('onpointerrawupdate' in window) {
+    window.addEventListener('pointerrawupdate', raw => {
+      const event = raw as PointerEvent;
+      if (event.pointerType === 'mouse') send(event);
+    }, options);
   }
-  const leave = () => { flush(); post(['leave']); };
+  for (const kind of ['pointermove', 'pointerdown', 'pointerup', 'pointercancel'] as const) {
+    window.addEventListener(kind, send, options);
+  }
+  const leave = () => post(['leave']);
   document.documentElement.addEventListener('pointerleave', leave, {passive:true, signal});
   window.addEventListener('blur', leave, {passive:true, signal});
   signal.addEventListener('abort', () => {
-    if (raf) cancelAnimationFrame(raf);
-    move = undefined;
     port1.close();
     if (!attached) port2.close();
   }, {once:true});
@@ -56,12 +59,13 @@ function relayScenePointer(frame: HTMLIFrameElement, signal: AbortSignal) {
 }
 
 // Resolve only once the actual scene has painted, not merely when the HTML response arrives.
-export async function renderMadokaScene(frame: HTMLIFrameElement, source: Promise<string | null>, signal: AbortSignal): Promise<boolean> {
+export async function renderTopicScene(frame: HTMLIFrameElement, source: Promise<string | null>, signal: AbortSignal): Promise<boolean> {
   if (signal.aborted || !frame.isConnected) return false;
   frame.classList.remove('is-ready');
   const input = new AbortController();
   signal.addEventListener('abort', () => input.abort(), {once:true});
-  const connect = relayScenePointer(frame, input.signal);
+  // The two scenes share the original sandbox protocol. Only the garden takes input.
+  const connect = frame.hasAttribute('data-topic-pointer') ? relayScenePointer(frame, input.signal) : undefined;
   const url = await source;
   if (!url || signal.aborted || !frame.isConnected) {
     input.abort();
@@ -73,7 +77,7 @@ export async function renderMadokaScene(frame: HTMLIFrameElement, source: Promis
       window.removeEventListener('message', onScene);
       signal.removeEventListener('abort', onAbort);
       frame.classList.toggle('is-ready', ready);
-      if (ready) connect();
+      if (ready) connect?.();
       else {
         input.abort();
         frame.removeAttribute('src');

@@ -15,8 +15,7 @@
                 {{ if .is_demo }}<span class="wk-badge">演示内容</span>{{ end }}
               </div>
               <div class="wk-card-info"><div><h3>{{ .name }}</h3></div>
-                {{ if eq $topic "expedition-33" }}<div class="exp33-price-line"><span>售价</span><span class="wk-card-price">{{ partial "workshop/card-price.html" . }}</span></div>
-                {{ else }}<span class="wk-card-price">{{ partial "workshop/card-price.html" . }}</span>{{ end }}
+                <span class="wk-card-price">{{ partial "workshop/card-price.html" . }}</span>
               </div>
             </a>
           {{ else }}{{ if not $hideEmpty }}<p class="wk-topic-status">暂无上架物品</p>{{ end }}{{ end }}

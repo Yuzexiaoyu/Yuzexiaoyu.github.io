@@ -1,0 +1,162 @@
+body.template-workshop .wk-topic[data-topic="expedition-33"] {
+  --scene-height: 100svh;
+  --cart-space: 0px;
+  // The water starts at 602 / 941 of the painting. The wide crop lowers that line.
+  --shore: clamp(calc(var(--scene-height) * .66), calc(30.4vw + var(--scene-height) * .12), calc(var(--scene-height) * .81));
+  --cover-size: clamp(56px, min(15svh, var(--scene-height) - var(--shore) - var(--cart-space) - 86px), 164px);
+
+  .wk-topic-scene:has(> .wk-topic-items:not([hidden])) {
+    > .wk-topic-inner { min-height: var(--shore); }
+    > .wk-topic-wallpaper::after {
+      background: linear-gradient(0deg, #050c12e6, #08111b61 20%, transparent 36%),
+        linear-gradient(165deg, #07101999, transparent 22%);
+    }
+  }
+
+  .wk-topic-scene > .wk-topic-items {
+    margin-block: auto;
+    padding-block: 8px calc(12px + var(--cart-space));
+    [data-topic-grid] {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: clamp(12px, 4vw, 72px);
+      max-width: clamp(396px, 35vw, 560px);
+      margin-inline: auto;
+    }
+  }
+  [data-topic-item] {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: clamp(9px, 1.65svh, 18px);
+    border: 0;
+    border-radius: 0;
+    overflow: visible;
+    // Keep the empty grid cell and the gap between image and text out of the link.
+    pointer-events: none;
+    .wk-card-image, .wk-card-info { pointer-events: auto; }
+    &, &:is(:hover, :focus-visible), .wk-card-info {
+      background: none;
+      box-shadow: none;
+    }
+    &::before { content: none; }
+    .wk-card-image {
+      flex: none;
+      width: var(--cover-size);
+      max-width: 100%;
+      aspect-ratio: 1;
+      overflow: hidden;
+      border-radius: 4px;
+      box-shadow: 0 5px 16px #0408104d;
+      > img {
+        border-radius: inherit;
+        transition: none;
+        &[data-topic-cover="unavailable"] { opacity: 0; }
+      }
+      &::after {
+        inset: 0;
+        border-radius: inherit;
+        padding: 1px;
+        background: linear-gradient(145deg, #ffe5aa, transparent 30%, transparent 70%, #ffe5aa);
+        mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
+        mask-composite: exclude;
+      }
+    }
+    .wk-card-info {
+      padding: 0;
+      text-align: center;
+      text-shadow: 0 1px 5px #05090de6;
+      h3 {
+        font: 400 clamp(15px, 1.2vw, 19px)/1.4 "Songti SC", STSong, "Noto Serif SC", "Noto Serif CJK SC", serif;
+        letter-spacing: .07em;
+        color: #fff7e8;
+        text-wrap: balance;
+      }
+    }
+    .wk-card-price {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      margin-top: 5px;
+      font: 16px/1.2 Georgia, serif;
+      color: #f8d6a1;
+      small { color: inherit; }
+      &::before, &::after {
+        content: "";
+        height: 1px;
+        width: 28px;
+        margin-inline: 9px;
+        background: linear-gradient(90deg, transparent, #f2cd8e96);
+      }
+      &::after { transform: scaleX(-1); }
+    }
+    &:hover .wk-card-image > img { transform: none; }
+    &:focus-visible .wk-card-image, .wk-card-image:hover {
+      outline: 1px solid #ffda91;
+      outline-offset: 3px;
+      box-shadow: 0 0 20px #ffc06580, 0 8px 18px #07090d66;
+      &::after { background: #ffedc6; }
+    }
+    &:focus-visible { outline: 2px solid #ffe2a6; outline-offset: 5px; }
+    @media (any-hover: hover) and (prefers-reduced-motion: no-preference) {
+      // Zoom within the fixed hit area, so leaving the original edge ends hover.
+      .wk-card-image > img { transition: transform .2s cubic-bezier(.2,.7,.25,1); }
+      .wk-card-image:hover > img { transform: scale(1.065); }
+    }
+  }
+
+  @media (max-width: 640px) {
+    --cart-space: calc(var(--wk-cart-ball) + var(--wk-cart-bottom));
+    [data-topic-item] .wk-card-info h3 { font-size: clamp(14px, 3.8vw, 16px); letter-spacing: .03em; }
+  }
+  // When the strip of water is shallow, move the caption alongside its cover.
+  @media (max-height: 690px) and (max-width: 640px), (max-height: 600px), (min-aspect-ratio: 2/1) {
+    --cart-space: 0px;
+    --cover-size: clamp(52px, min(13svh, var(--scene-height) - var(--shore) - 32px), 124px);
+    .wk-topic-scene > .wk-topic-items [data-topic-grid] {
+      max-width: Min(74vw, 704px);
+    }
+    [data-topic-item] {
+      flex-direction: row;
+      gap: clamp(11px, 2vw, 20px);
+      .wk-card-info { text-align: left; }
+      .wk-card-price {
+        justify-content: start;
+        margin-top: 3px;
+        &::before, &::after { content: none; }
+      }
+    }
+  }
+  @media (max-height: 690px) and (max-width: 640px) {
+    --cover-size: clamp(44px, min(100vw - 254px, (var(--scene-height) - var(--shore) - 42px) / 2), 88px);
+    .wk-topic-scene > .wk-topic-items [data-topic-grid] {
+      grid-template-columns: minmax(0, 1fr);
+      gap: clamp(12px, 2.5svh, 16px);
+      max-width: 236px;
+      margin-right: Max(calc((100% - 236px) / 2), 52px);
+    }
+  }
+  // Very wide crops leave clear space on the left of the halo.
+  @media (max-height: 520px) and (min-aspect-ratio: 3/2), (min-aspect-ratio: 3/1) {
+    --shore: 0px;
+    --cover-size: clamp(44px, min(10vw, 31vw - 132px, 21svh), 132px);
+    .wk-topic-scene:has(> .wk-topic-items:not([hidden])) > .wk-topic-wallpaper::after {
+      background: linear-gradient(90deg, #060d15cb, #07101b70 29%, transparent 48%);
+    }
+    .wk-topic-scene > .wk-topic-items {
+      width: 94%;
+      [data-topic-grid] {
+        grid-template-columns: minmax(0, 1fr);
+        gap: clamp(18px, 3svh, 32px);
+        max-width: Min(31vw, 340px);
+        margin-inline-start: 0;
+      }
+    }
+    @media (max-width: 720px) {
+      [data-topic-item] .wk-card-info h3 { font-size: 14px; letter-spacing: .02em; }
+    }
+  }
+}
+
+html[data-ui="mobile"] body.template-workshop [data-topic="expedition-33"] {
+  --scene-height: calc(100lvh - var(--m-header-height, 60px));
+}

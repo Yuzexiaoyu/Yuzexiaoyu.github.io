@@ -7,6 +7,7 @@ const topic = base + '/prints/madoka/';
 const catalog = base + '/prints/';
 const intro = 'iframe[data-topic-intro]';
 const backdrop = 'iframe[data-topic-background]';
+const musicPath = '/prints/madoka/sis-puella-magica.m4a';
 const loaderFile = /\/prints\/madoka\/Carrousel-Compact\.[a-f\d]+\.html$/;
 const backgroundFile = /\/prints\/madoka\/Requiem-Luna-IV-4K-Compact\.[a-f\d]+\.html$/;
 const stillFile = /\/prints\/madoka\/Requiem-Luna-IV-Still\.[a-f\d]+\.webp$/;
@@ -124,9 +125,11 @@ test('catalog downloads the intro during hover but waits for the zoom before pai
     });
     release();
     await page.waitForFunction(url=>!!window.__workshopResources?.get(url)?.url,key);
-    assert.equal(await page.locator('html > iframe').count(),0);
+    assert.equal(await page.evaluate(url=>[...document.querySelectorAll('html > iframe')].some(frame=>
+      frame.src===window.__workshopResources.get(url).url),key),false);
     await page.evaluate(()=>window.zoom.finish());
-    await page.waitForFunction(url=>document.querySelector('html > iframe')?.src===window.__workshopResources.get(url).url,key);
+    await page.waitForFunction(url=>[...document.querySelectorAll('html > iframe')].some(frame=>
+      frame.src===window.__workshopResources.get(url).url),key);
     assert.deepEqual(requests,[key]);
   } finally {release();await context.close();}
 });
@@ -201,6 +204,71 @@ test('catalog prepares a paused intro and reuses its live sandbox when supported
   } finally {await context.close();}
 });
 
+test('Madoka music buffers on entry, starts with the tear and pauses on exit', {timeout:25000}, async () => {
+  const {context,page,pageErrors}=await prepare();
+  try {
+    const streams=[];
+    page.on('request', request=>{
+      if(new URL(request.url()).pathname===musicPath) streams.push(request.url());
+    });
+    await page.goto(catalog);
+    const card=page.locator('[data-workshop-topic-link="madoka"]');
+    await card.hover();
+    await page.waitForFunction(()=>!!window.swup.cache.get('/prints/madoka/'));
+    assert.deepEqual(streams,[]);
+    await page.evaluate(()=>{
+      window.track=document.querySelector('[data-workshop-topic-link="madoka"] audio');
+      window.playback=[];
+      track.addEventListener('playing',()=>playback.push({
+        hidden:document.querySelector('iframe[data-topic-intro]')?.hidden,
+        tearing:loaderEvents.some(e=>e.type==='madoka-loader-tear-start'),
+        done:loaderEvents.some(e=>e.type==='madoka-loader-done')
+      }));
+    });
+    await card.click();
+    await waitForEvent(page,'madoka-loader-ready');
+    assert.ok(await page.evaluate(()=>track.paused && track.currentTime===0 && track.loop &&
+      document.querySelector('[data-topic="madoka"] audio')===track));
+    await waitForEvent(page,'madoka-loader-tear-start');
+    await page.waitForFunction(()=>!track.paused && track.currentTime>.2);
+    assert.equal(await page.evaluate(()=>new URL(track.currentSrc).pathname),musicPath);
+    assert.deepEqual(await page.evaluate(()=>playback[0]),{hidden:false,tearing:true,done:false});
+    await waitForEvent(page,'madoka-loader-done');
+    assert.ok(await page.evaluate(()=>!track.paused && track.currentTime>1));
+    await page.locator('[data-topic-back-workshop]').click();
+    await card.waitFor();
+    assert.ok(await page.evaluate(()=>track.paused));
+    assert.deepEqual(pageErrors,[]);
+  } finally {await context.close();}
+});
+
+test('blocked Madoka autoplay offers manual playback when the tear starts', {timeout:25000}, async () => {
+  const {context,page}=await prepare(devices['Pixel 7']);
+  try {
+    await page.addInitScript(()=>{
+      const play=HTMLMediaElement.prototype.play;
+      // Playwright evaluation can activate the page. Reject the first
+      // attempt deterministically and let the retry use the real decoder.
+      let blocked=false;
+      HTMLMediaElement.prototype.play=function(){
+        if(this.matches('[data-topic-music]') && !blocked){
+          blocked=true;
+          return Promise.reject(new DOMException('Gesture required','NotAllowedError'));
+        }
+        return play.call(this);
+      };
+    });
+    await page.goto(topic,{waitUntil:'domcontentloaded'});
+    await waitForEvent(page,'madoka-loader-ready');
+    const retry=page.locator('[data-topic-music-play]');
+    assert.ok(await retry.isHidden());
+    await waitForEvent(page,'madoka-loader-tear-start');
+    await retry.tap();
+    await page.waitForFunction(()=>document.querySelector('[data-topic-music]').currentTime>.2);
+    assert.ok(await retry.isHidden());
+  } finally {await context.close();}
+});
+
 test('home never warms Madoka assets; catalog waits for its critical covers', {timeout:30000}, async () => {
   const {context,page,requests} = await prepare();
   let release;
@@ -258,6 +326,48 @@ test('entry reuses a slow in-flight intro request across Swup navigation', {time
   } finally {release();await context.close();}
 });
 
+test('mouse sweeps are forwarded during the input event, mid-tear and after reveal', {timeout:25000}, async () => {
+  const {context,page,pageErrors}=await prepare({viewport:{width:1280,height:800}});
+  try {
+    await watchTear(page);
+    await page.goto(topic,{waitUntil:'domcontentloaded'});
+    await scene(page).waitFor();
+    await page.evaluate(()=>{
+      const frame=document.querySelector('iframe[data-topic-background]');
+      const post=MessagePort.prototype.postMessage;
+      const curtain=document.querySelector('iframe[data-topic-intro]');
+      const sent=[],samples=[];
+      window.sweeps={sent,samples};
+      MessagePort.prototype.postMessage=function(data,...args){
+        if(Array.isArray(data)&&data[0]==='pointermove'){
+          const rect=frame.getBoundingClientRect();
+          sent.push([Math.round(rect.left+data[1]*rect.width),Math.round(rect.top+data[2]*rect.height)]);
+        }
+        return post.call(this,data,...args);
+      };
+      // The relay runs in capture. By the end of the event the coordinates
+      // should already be on the port, without waiting for a parent rAF.
+      window.addEventListener('pointermove',e=>{
+        samples.push({x:e.clientX,latest:sent.at(-1),covered:!curtain.hidden});
+      });
+    });
+    await page.waitForFunction(()=>window.tear.split);
+    const path=[[64,120],[1208,714],[92,686],[1180,158]];
+    for(const offset of [0,5]){
+      if(offset)await waitForEvent(page,'madoka-loader-done');
+      const points=path.map(([x,y])=>[x+offset,y]);
+      for(const [x,y] of points)await page.mouse.move(x,y);
+      const {sent,samples}=await page.evaluate(()=>window.sweeps);
+      for(const [x,y] of points){
+        assert.deepEqual(samples.find(s=>s.x===x)?.latest,[x,y]);
+        assert.equal(sent.filter(([a,b])=>a===x&&b===y).length,1);
+      }
+      assert.equal(samples.find(s=>s.x===points[0][0]).covered,offset===0);
+    }
+    assert.deepEqual(pageErrors,[]);
+  } finally {await context.close();}
+});
+
 test('both canvases keep a 4K long edge through density and orientation changes', {timeout:30000}, async () => {
   const viewport={width:640,height:360};
   const {context,page,pageErrors}=await prepare({viewport});
@@ -297,6 +407,77 @@ test('a failed speculative intro fetch can be retried by real entry', {timeout:2
   } finally {await context.close();}
 });
 
+for (const [name,url,asset,meter] of [
+  ['Madoka',topic,'/Requiem-Luna-IV-4K-Compact.','#luna'],
+  ['Expedition 33',base+'/prints/expedition-33/','/Dusk33-4K-Swell.','#meter']
+]) test(name+' progress follows background bytes and waits for the first frame at 99%', {timeout:30000}, async () => {
+  const {context,page,requests,pageErrors}=await prepare();
+  try {
+    // Deliver real packed bytes in controlled chunks, without a Content-Length.
+    await page.addInitScript(asset=>{
+      if(window!==top)return;
+      const fetch=window.fetch.bind(window);
+      window.fetch=async (...args)=>{
+        const response=await fetch(...args);
+        if(!response.url.includes(asset))return response;
+        const bytes=new Uint8Array(await response.arrayBuffer());
+        let offset=0;
+        return new Response(new ReadableStream({start(controller){
+          window.deliver=percent=>{
+            const end=Math.ceil(bytes.length*percent/100);
+            controller.enqueue(bytes.subarray(offset,end));
+            offset=end;
+          };
+          window.complete=()=>controller.close();
+        }}));
+      };
+    },asset);
+    const transfers=[];
+    page.on('request',request=>{if(request.url().includes(asset))transfers.push(request.url());});
+    await page.goto(url,{waitUntil:'domcontentloaded'});
+    await waitForEvent(page,'madoka-loader-ready');
+    await page.waitForFunction(()=>window.deliver);
+    const curtain=page.frameLocator(intro);
+    const at=value=>curtain.locator(meter+'[aria-valuenow="'+value+'"]').waitFor();
+    await at(0);
+    await page.evaluate(()=>deliver(25));
+    await at(25);
+    await waitForEvent(page,'madoka-loader-minimum');
+    assert.equal(await curtain.locator(meter).getAttribute('aria-valuenow'),'25');
+    const portrait=curtain.locator('#traveller');
+    const coverage=()=>portrait.evaluate(canvas=>{
+      const data=canvas.getContext('2d').getImageData(0,0,canvas.width,canvas.height).data;
+      let opaque=0,clear=0;
+      for(let i=3;i<data.length;i+=16) {
+        if(data[i]>220) opaque++;
+        if(data[i]===0) clear++;
+      }
+      return {opaque,clear};
+    });
+    const before=meter==='#meter' && await coverage();
+    await page.evaluate(()=>deliver(73));
+    await at(73);
+    if(before) {
+      await page.waitForTimeout(850);
+      const after=await coverage();
+      assert.ok(after.opaque>0 && after.opaque<before.opaque && after.clear>before.clear,
+        'the traveller must lose actual fragments and retain an opaque core');
+      assert.equal(await page.locator('[data-topic-item]:visible, [data-open-cart]:visible').count(),0);
+    }
+    await page.evaluate(()=>deliver(100));
+    await at(99);
+    assert.equal(await page.locator(backdrop).getAttribute('src'),null);
+    assert.equal(await curtain.locator(meter).getAttribute('data-tear-progress'),null);
+    assert.equal(await page.evaluate(()=>loaderEvents.some(event=>event.type==='madoka-loader-tear-start')),false);
+    await page.evaluate(()=>complete());
+    await at(100);
+    assert.ok(await page.locator(backdrop).evaluate(el=>el.classList.contains('is-ready')));
+    await waitForEvent(page,'madoka-loader-tear-start');
+    assert.equal(transfers.length,1);
+    assert.deepEqual(pageErrors,[]);
+  } finally {await context.close();}
+});
+
 test('mobile keeps animating on a slow response and accepts touch during the tear', {timeout:30000}, async () => {
   const {context,page,requests,pageErrors} = await prepare(devices['Pixel 7']);
   let release;
@@ -313,6 +494,7 @@ test('mobile keeps animating on a slow response and accepts touch during the tea
     await waitForEvent(page, 'madoka-loader-minimum');
     const curtain=page.frameLocator(intro).locator('#luna');
     await assert4K(curtain.locator('canvas'));
+    assert.equal(await curtain.getAttribute('aria-valuenow'),'0');
     assert.equal(await curtain.getAttribute('data-tear-progress'),null);
     assert.equal(await page.locator(intro).isVisible(),true);
     assert.equal(await page.locator(backdrop).getAttribute('src'),null);
@@ -361,9 +543,11 @@ test('leaving during the loader aborts its frame; a failed loader does not trap 
     await page.goto(topic, {waitUntil:'domcontentloaded'});
     await waitForEvent(page, 'madoka-loader-ready');
     const animation=await page.locator(intro).elementHandle();
+    const music=await page.locator('[data-topic-music]').elementHandle();
     await page.locator('[data-topic-back-workshop]').tap();
     await page.locator('[data-workshop-topic-link="madoka"]').waitFor();
     assert.ok(await animation.evaluate(frame=>!frame.isConnected && !frame.hasAttribute('src')));
+    assert.ok(await music.evaluate(track=>track.paused && !track.played.length));
     // A new document does not share the prepared frame cache.
     await page.route(loaderFile, route=>route.abort());
     await page.goto(topic, {waitUntil:'domcontentloaded'});
@@ -415,20 +599,46 @@ test('a failed background tears open to the cached still, then reports the failu
   } finally {await context.close();}
 });
 
-test('batched startup retains the Canvas fallback and the intro reveal', {timeout:25000}, async () => {
+test('Canvas fallback holds the first frame under the curtain and resumes during the tear', {timeout:25000}, async () => {
   const {context,page,pageErrors}=await prepare(devices['Pixel 7']);
   try {
     await page.addInitScript(()=>{
       // Exercise both the no-worker and no-WebGL paths, including on GPU hosts.
+      if(window===top)return;
       HTMLCanvasElement.prototype.transferControlToOffscreen = undefined;
       const getContext = HTMLCanvasElement.prototype.getContext;
       HTMLCanvasElement.prototype.getContext = function(kind, ...options) {
         if (kind==='webgl2') return null;
         return getContext.call(this,kind,...options);
       };
+      const drawImage=CanvasRenderingContext2D.prototype.drawImage;
+      window.gardenDraws=0;
+      CanvasRenderingContext2D.prototype.drawImage=function(...args){
+        if(this.canvas.id==='garden')window.gardenDraws++;
+        return drawImage.apply(this,args);
+      };
+      // Hold the reveal even when the scene loads after the minimum duration.
+      function hold(event){
+        if(event.data!=='madoka-loader-reveal')return;
+        event.stopImmediatePropagation();
+        removeEventListener('message',hold,true);
+        document.getElementById('luna').dataset.held='true';
+      }
+      addEventListener('message',hold,true);
     });
     await page.goto(topic,{waitUntil:'domcontentloaded'});
     await page.frameLocator(backdrop).locator('#garden[data-scene-ready="canvas"]').waitFor();
+    await page.frameLocator(intro).locator('#luna[data-held]').waitFor();
+    await waitForEvent(page,'madoka-loader-minimum');
+    const draws=()=>scene(page).evaluate(()=>window.gardenDraws);
+    const held=await draws();
+    assert.ok(held>0);
+    await page.waitForTimeout(200);
+    assert.equal(await draws(),held);
+    await page.locator(intro).evaluate(el=>el.contentWindow.postMessage('madoka-loader-reveal','*'));
+    await waitForEvent(page,'madoka-loader-tear-start');
+    await page.waitForTimeout(200);
+    assert.ok(await draws()>held);
     await waitForEvent(page,'madoka-loader-done');
     await assert4K(scene(page));
     assert.equal(await page.locator(intro).getAttribute('src'),null);
@@ -436,13 +646,65 @@ test('batched startup retains the Canvas fallback and the intro reveal', {timeou
   } finally {await context.close();}
 });
 
-test('Expedition 33 retains its own immediate background without a Madoka loader', {timeout:20000}, async () => {
+test('Expedition 33 uses the same reveal protocol with its own petal dissolve, artwork and music', {timeout:25000}, async () => {
   const {context,page,requests,pageErrors} = await prepare();
   try {
     await page.goto(base+'/prints/expedition-33/',{waitUntil:'domcontentloaded'});
+    await waitForEvent(page,'madoka-loader-ready');
+    assert.match(await page.locator(intro).getAttribute('data-topic-intro'), /\/expedition-33\/PetalFarewell\./);
+    assert.ok(await page.locator('[data-topic-music]').evaluate(el=>el.paused));
+    await page.frameLocator(intro).locator('#traveller').waitFor();
     await page.frameLocator(backdrop).locator('#dusk.ready').waitFor();
-    assert.equal(await page.locator(intro).count(),0);
+    await waitForEvent(page,'madoka-loader-tear-start');
+    assert.equal(await page.locator('[data-topic-item]:visible, [data-open-cart]:visible').count(),0);
+    await waitForEvent(page,'madoka-loader-done');
+    assert.equal(await page.locator(intro).getAttribute('src'),null);
+    assert.equal(await page.locator(intro).isVisible(),false);
     assert.deepEqual(requests,[]);
+    assert.deepEqual(pageErrors,[]);
+  } finally {await context.close();}
+});
+
+test('the two standby frames coexist, leaving Expedition mid-load does not start its music', {timeout:25000}, async () => {
+  const {context,page,pageErrors}=await prepare();
+  let release;
+  const held=new Promise(resolve=>{release=resolve;});
+  try {
+    await page.route(/\/Dusk33-4K-Swell\./,async route=>{await held;await route.abort().catch(()=>{});});
+    await page.goto(catalog);
+    const card=page.locator('[data-workshop-topic-link="expedition-33"]');
+    const atomic=await page.evaluate(()=>!!Element.prototype.moveBefore);
+    if(atomic)await page.waitForFunction(()=>{
+      if(document.querySelectorAll('html > iframe').length!==2)return false;
+      window.standby=document.querySelector('html > iframe[data-destination="/prints/expedition-33/"]');
+      return !!window.standby;
+    });
+    await card.click();
+    await waitForEvent(page,'madoka-loader-ready');
+    if(atomic)assert.ok(await page.locator(intro).evaluate(el=>el===window.standby));
+    assert.equal(await page.locator('html > iframe').count(),0);
+    const audio=await page.locator('[data-topic-music]').elementHandle();
+    const curtain=await page.locator(intro).elementHandle();
+    await page.locator('[data-topic-back-workshop]').click();
+    await card.waitFor();
+    release();
+    assert.ok(await curtain.evaluate(el=>!el.isConnected && !el.hasAttribute('src')));
+    assert.ok(await audio.evaluate(el=>el.paused));
+    assert.deepEqual(pageErrors,[]);
+  } finally {release();await context.close();}
+});
+
+test('an unavailable sea opens to the cover and restores the Expedition products', {timeout:20000}, async () => {
+  const {context,page,pageErrors}=await prepare(devices['Pixel 7']);
+  try {
+    await page.route(/\/Dusk33-4K-Swell\./,route=>route.abort());
+    await page.goto(base+'/prints/expedition-33/',{waitUntil:'domcontentloaded'});
+    await waitForEvent(page,'madoka-loader-minimum');
+    assert.equal(await page.frameLocator(intro).locator('#meter').getAttribute('aria-valuenow'),'0');
+    await waitForEvent(page,'madoka-loader-done');
+    await page.locator('.wk-topic-still').waitFor();
+    await page.locator('[data-topic-background-status]').waitFor();
+    await page.locator('[data-topic-item]').first().waitFor();
     assert.deepEqual(pageErrors,[]);
   } finally {await context.close();}
 });

@@ -9,6 +9,8 @@ const root = path.resolve(process.env.HUGO_BUILD_DIR || '.local/workshop-full-pr
 const base = 'http://127.0.0.1:48216';
 const cdn = 'https://cdn.yuzexiaoyu.space';
 const topicBackground = /^\/prints\/expedition-33\/Dusk33-4K-Swell(?:\.[a-f\d]+)?\.html$/i;
+const expeditionIntro = /^\/prints\/expedition-33\/PetalFarewell\.[a-f\d]+\.html$/;
+const expeditionPoster = /^\/prints\/expedition-33\/intro-(wide|tall)\.[a-f\d]+\.avif$/;
 const topicAudio = '/prints/expedition-33/lumiere-aac-v3.m4a';
 const catalog = JSON.parse(fs.readFileSync(path.join(root, 'workshop/catalog.json')));
 const mime = {'.html':'text/html','.js':'text/javascript','.css':'text/css','.json':'application/json','.webp':'image/webp','.png':'image/png','.jpg':'image/jpeg','.svg':'image/svg+xml','.mp4':'video/mp4','.webm':'video/webm','.m4a':'audio/mp4','.mp3':'audio/mpeg','.glb':'model/gltf-binary','.woff2':'font/woff2'};
@@ -163,6 +165,7 @@ for (const device of ['Desktop Chrome','Pixel 7']) {
       await page.evaluate(url=>window.__firstVideo=window.__workshopStreams.get(url),videoSource);
       assert.ok(keys.every(url => !topicBackground.test(new URL(url).pathname)));
       assert.deepEqual(requests.filter(url => topicBackground.test(url)), [], 'home fetched the topic animation');
+      assert.deepEqual(requests.filter(url => expeditionIntro.test(url) || expeditionPoster.test(url)), []);
       const before = requests.length;
       const cdnBefore = cdnRequests.length;
       await page.evaluate(() => window.swup.navigate('/prints/'));
@@ -176,15 +179,22 @@ for (const device of ['Desktop Chrome','Pixel 7']) {
       await page.locator('[data-topic-item]').first().click();
       const detail = page.locator(device === 'Desktop Chrome' ? '[data-topic-detail]' : '[data-topic-inline]');
       await detail.locator('[data-stage-image]').waitFor({state:'visible'});
+      assert.match(await detail.locator('[data-stage-image]').getAttribute('src'), /^blob:/);
+      // Expedition instantiates its viewer only when the visitor selects 3D.
+      await detail.locator('[data-view="model"]').click();
       await page.waitForFunction(() => [...document.querySelectorAll('[data-viewer]')].some(v=>v.src?.startsWith('blob:')));
       await page.waitForFunction(() => [...document.querySelectorAll('[data-viewer]')].some(v=>v.loaded), null, {timeout:15000});
-      assert.match(await detail.locator('[data-stage-image]').getAttribute('src'), /^blob:/);
       await page.evaluate(id => window.swup.navigate('/prints/detail/?id='+id+'&color=unrecognized&infill=20'), videoEntry.id);
       await page.locator('[data-workshop="detail"] [data-stage-video]').waitFor({state:'visible'});
       await page.waitForFunction(() => document.querySelector('[data-stage-video]')?.readyState>=2);
       assert.equal(await page.locator('[data-stage-video]').getAttribute('src'),videoSource);
       assert.ok(await page.evaluate(()=>window.__firstVideo===document.querySelector('[data-stage-video]')));
-      const extra = requests.slice(before).filter(url=>base+url!==videoSource && !topicBackground.test(url) && (/^\/prints\/(?:detail\/|expedition-33\/|$)|^\/workshop\/media\//.test(url)));
+      assert.equal(requests.filter(url=>expeditionIntro.test(url)).length,1);
+      const posters=requests.filter(url=>expeditionPoster.test(url));
+      assert.equal(posters.length,1);
+      assert.ok(posters[0].includes(device==='Pixel 7' ? 'intro-tall' : 'intro-wide'));
+      const extra = requests.slice(before).filter(url=>base+url!==videoSource && !topicBackground.test(url) &&
+        !expeditionIntro.test(url) && !expeditionPoster.test(url) && (/^\/prints\/(?:detail\/|expedition-33\/|$)|^\/workshop\/media\//.test(url)));
       assert.deepEqual(extra,[], 'navigation fetched warmed content again');
       assert.deepEqual(cdnRequests.slice(cdnBefore).filter(url=>url!==videoSource), [], 'navigation fetched CDN media again');
       if (device === 'Pixel 7') assert.deepEqual(requests.filter(url=>url.startsWith('/workshop/media/')), []);
@@ -477,7 +487,10 @@ for (const entryPath of ['/', '/prints/']) {
       await page.locator('[data-workshop-item]').first().waitFor();
       await page.locator('[data-catalog-topic]').focus();
       await page.waitForTimeout(300);
-      const early = requests.filter(url => /^\/workshop\/media\/|^\/prints\/(?:detail\/|expedition-33\/)/.test(url) && !covers.has(url));
+      // Like Carrousel, focus may prepare the loading page after critical covers.
+      // No topic background, full page, music or item media may jump the queue.
+      assert.equal(requests.filter(url=>expeditionIntro.test(url)).length,1);
+      const early = requests.filter(url => /^\/workshop\/media\/|^\/prints\/(?:detail\/|expedition-33\/)/.test(url) && !covers.has(url) && !expeditionIntro.test(url));
       assert.deepEqual(early, [], 'secondary content started before all catalog covers finished');
       assert.equal(await page.evaluate(() => window.__workshopScope.catalogImagesReady), false);
       if (entryPath === '/') {
@@ -555,7 +568,8 @@ for (const device of ['Desktop Chrome', 'Pixel 7']) {
         window.__preheatedMusic.addEventListener('loadstart', () => window.__streamReloads++);
       }, base + topicAudio);
       await page.locator('[data-catalog-topic]').click();
-      await page.locator('[data-topic-item]').first().waitFor();
+      await page.locator('[data-topic-item]').first().waitFor({state:'attached'});
+      assert.ok(await page.locator('[data-topic-item]').first().isHidden());
       releaseBackground();
       await checkBackground(page, requests);
       await page.waitForFunction(() => {

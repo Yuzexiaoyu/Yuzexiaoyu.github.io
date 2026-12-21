@@ -1,0 +1,23 @@
+{{- $portrait := resources.Get "prints/expedition-33/traveller.avif" -}}
+{{- $coast := resources.Get "prints/expedition-33/coast.avif" -}}
+{{- $script := resources.Get "prints/expedition-33/farewell.js" | js.Build (dict "minify" true) | fingerprint -}}
+{{- $style := resources.Get "prints/expedition-33/farewell.css" | minify | fingerprint -}}
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="windows-1252">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; base-uri 'none'; form-action 'none'; img-src data:; script-src '{{ $script.Data.Integrity }}'; style-src '{{ $style.Data.Integrity }}'">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Exp&#233;dition 33 &#183; &#33457;&#33900;</title>
+<style>{{ $style.Content }}</style>
+<img id="portrait" hidden alt="" src="data:image/avif;base64,{{ $portrait.Content | base64Encode }}">
+<div id="coast">
+  <img alt="" src="data:image/avif;base64,{{ $coast.Content | base64Encode }}">
+  <canvas id="light"></canvas>
+</div>
+<canvas id="traveller"></canvas>
+<canvas id="wind"></canvas>
+<div id="meter" role="progressbar" aria-label="&#21152;&#36733;" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+  <span><i></i></span><output>0%</output>
+</div>
+<script>{{ $script.Content }}</script>
+</html>

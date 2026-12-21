@@ -4,6 +4,7 @@ url: "/prints/expedition-33/"
 layout: "print-expedition"
 cover: "prints/expedition-33/dusk33-cover.webp"
 background: "prints/expedition-33/Dusk33-4K-Swell.html"
+loading: "prints/expedition-33/PetalFarewell.html"
 comments: false
 build:
   list: never

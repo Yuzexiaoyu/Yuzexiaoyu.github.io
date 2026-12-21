@@ -1,4 +1,4 @@
-/** Reveal workshop modules as they arrive; never gate content behind the canvas. */
+/** Reveal workshop modules as they arrive or when a full-page intro finishes. */
 (() => {
   const w = window as any;
   const VERSION = 'module-reveal-17';
@@ -99,7 +99,7 @@
   const elapsedTime = () => visibleAt === null ? 0 : Math.max(0,(hiddenAt ?? performance.now())-visibleAt);
 
   function refresh(element: HTMLElement) {
-    if (element !== root || !element.isConnected) return;
+    if (element !== root || !element.isConnected || element.hasAttribute('data-topic-loading')) return;
     const elapsed = elapsedTime();
     const topic = element.dataset.workshop === 'topic';
     const cardList = topic || element.dataset.workshop === 'catalog';

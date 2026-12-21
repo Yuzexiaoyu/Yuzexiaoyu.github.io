@@ -24,8 +24,10 @@ export function bindExpeditionImprint(root: HTMLElement, template: HTMLTemplateE
     const canImprint = pointerType === 'mouse' || (mobile && pointerType === 'touch');
     if (!canImprint || event.button !== 0 || event.detail === 0) return;
 
-    // Card and cart clicks can change the topmost dialog before the event reaches the topic.
-    const dialog = document.elementFromPoint(event.clientX, event.clientY)?.closest('dialog[open]');
+    // Opening a card has just populated the detail. A hit test here forces its layout.
+    const dialog = event.target instanceof Element && event.target.closest('[data-topic-item]')
+      ? root.querySelector('[data-topic-detail][open]')
+      : document.elementFromPoint(event.clientX, event.clientY)?.closest('dialog[open]');
     const surface = dialog && root.contains(dialog) ? dialog : root;
     if (surface !== layer.parentElement) surface.append(layer);
 

@@ -1,6 +1,11 @@
 // All bundles share these promises and object URLs across Swup navigation.
 // Consumers wait for an in-flight download instead of issuing a second request.
-type ResourceOptions = {type?: string; signal?: AbortSignal; priority?: 'high' | 'auto' | 'low'};
+type ResourceOptions = {
+  type?: string;
+  signal?: AbortSignal;
+  priority?: 'high' | 'auto' | 'low';
+  onBytes?: (received: number) => void;
+};
 type Resource = {promise: Promise<string>; url?: string; start: () => void};
 const w = window as any;
 const resources: Map<string, Resource> = w.__workshopResources ??= new Map();
@@ -26,21 +31,33 @@ export function pendingResource(url: string): Promise<string> | undefined {
   return resources.get(originalResource(url))?.promise;
 }
 
+function readBlob(response: Response, onBytes?: (received: number) => void): Promise<Blob> {
+  if (!onBytes || !response.body) return response.blob();
+  let received = 0;
+  const stream = response.body.pipeThrough(new TransformStream<Uint8Array, Uint8Array>({
+    transform(chunk, controller) {
+      received += chunk.byteLength;
+      onBytes(received);
+      controller.enqueue(chunk);
+    }
+  }));
+  return new Response(stream, {headers: response.headers}).blob();
+}
+
 export function reserveResource(url: string, options?: ResourceOptions): void {
   const key = originalResource(url);
   if (resources.has(key)) return;
-  let started = false;
   let start!: () => void;
   const promise = new Promise<string>((resolve, reject) => {
     start = () => {
-      if (started) return;
-      started = true;
+      // Cached entries must not retain a previous visit's progress callback.
+      entry.start = () => {};
       void (async () => {
         const timeout = AbortSignal.timeout(60000);
         const signal = options?.signal ? AbortSignal.any([timeout, options.signal]) : timeout;
         const response = await fetch(key, {cache: 'force-cache', signal, priority: options?.priority});
         if (!response.ok) throw new Error(`Workshop resource failed: ${response.status}`);
-        const blob = await response.blob();
+        const blob = await readBlob(response, options?.onBytes);
         // Packed HTML declares its own byte encoding, even if the host defaults to UTF-8.
         const objectUrl = URL.createObjectURL(options?.type ? new Blob([blob], {type: options.type}) : blob);
         originals.set(objectUrl, key);

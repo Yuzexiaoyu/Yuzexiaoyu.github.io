@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="zh-CN">
 <head>
-<meta charset="windows-1252"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; connect-src 'none'; base-uri 'none'; form-action 'none'; img-src blob:; script-src 'sha256-t4JUipTiHW6D5+tLlBe5XA4+/j4F89+GKzFb8OBfyww='; style-src 'sha256-/t8Il1VYbr99NUYLoQcymNd7pQRd54OnRCm13r9i5x4='; worker-src blob:">
+<meta charset="windows-1252"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; connect-src 'none'; base-uri 'none'; form-action 'none'; img-src blob:; script-src 'sha256-ASTYcSdbj1ZBNYR3a7Tr+ECqA5rG2nqJ4y9viAK45l8='; style-src 'sha256-/t8Il1VYbr99NUYLoQcymNd7pQRd54OnRCm13r9i5x4='; worker-src blob:">
 <meta name="viewport" content="width=device-width,height=device-height,initial-scale=1,viewport-fit=cover">
 <meta name="theme-color" content="#170b26">
 <title>&#36718;&#22238;&#20043;&#24237; &#183; Luna IV &#183; &#26376;&#34432;&#38047;&#27004; | &#39764;&#27861;&#23569;&#22899;&#23567;&#22278;&#20027;&#39064;&#21160;&#24577;&#32972;&#26223;</title>
@@ -64,6 +64,10 @@ function start(){
 }
 window.addEventListener('message',event=>{
  if(event.source!==parent||event.origin!==parentOrigin)return;
+ if(event.data==='madoka-scene-covered'){
+   if(ready)send('covered');
+   return
+ }
  if(Number.isFinite(event.data?.madokaOpening)){
    if(ready)send('opening',{start:event.data.madokaOpening});
    return
@@ -95,9 +99,11 @@ const clamp=(x,a=0,b=1)=>min(b,max(a,x));
 const smooth=x=>clamp(x)**2*(3-2*clamp(x));
 function rng(s){return ()=>((s=Math.imul(1664525,s)+1013904223|0)>>>0)/4294967296}
 const cropSizes=[[.90625,.90625],[.625,.625],[1,1],[.40625,.40625],[.0625,.75],[.75,.75]];
+// One-off texture sources use CPU rasterization so their complex paths and
+// gradients don't compete with the visible carousel on the GPU queue.
 function plate(type,n=2048,tight=false){
 const c=makeCanvas(),box=tight?cropSizes[type]:[1,1];c.width=n*box[0];c.height=n*box[1];
-const g=c.getContext('2d');g.translate(c.width/2,c.height/2);g.scale(n/1024,n/1024);
+const g=c.getContext('2d',{willReadFrequently:true});g.translate(c.width/2,c.height/2);g.scale(n/1024,n/1024);
 const ink='#170e24',gold='#f5bc78',silk='#fff4cc',red='#a3133d',copper='#9e5838';
 const metal=g.createLinearGradient(-255,-300,220,330);
 ['#6a3441','#fffac2','#db9251','#feefad','#80445a','#f6a55b','#ffe5ab','#b45f39','#824042'].forEach((c,i)=>metal.addColorStop(i/8,c));
@@ -205,7 +211,8 @@ return c
 }
 // Never run the multipass shaders on a software rasterizer.
 function hardwareContext(){
- const options={alpha:false,antialias:false,depth:false,stencil:false,powerPreference:'high-performance',preserveDrawingBuffer:false,failIfMajorPerformanceCaveat:true};
+ // Let the worker present independently of the two composited paper sheets.
+ const options={alpha:false,antialias:false,desynchronized:threaded,depth:false,stencil:false,powerPreference:'high-performance',preserveDrawingBuffer:false,failIfMajorPerformanceCaveat:true};
  const probe=makeCanvas().getContext('webgl2',options);
  if(!probe)return null;
  const info=probe.getExtension('WEBGL_debug_renderer_info');
@@ -233,19 +240,34 @@ layout(location=0) in vec2 pos;
 out vec2 uv;
 void main(){uv=pos;gl_Position=vec4(pos*vec2(2.,-2.)+vec2(-1.,1.),0.,1.);}
 `;
+const parallel=gl?.getExtension('KHR_parallel_shader_compile');
+let linking=parallel?[]:null;
 function shader(kind,src){
 let sh=gl.createShader(kind);gl.shaderSource(sh,head+src);gl.compileShader(sh);
-if(!gl.getShaderParameter(sh,gl.COMPILE_STATUS))throw Error(gl.getShaderInfoLog(sh));return sh
+return sh
 }
 function program(f,v=plain){
 const p=gl.createProgram(),fs=shader(gl.FRAGMENT_SHADER,f),vs=shader(gl.VERTEX_SHADER,v);
 gl.attachShader(p,fs);gl.attachShader(p,vs);gl.linkProgram(p);gl.deleteShader(fs);gl.deleteShader(vs);
+const pass={p,u:{}};
+if(linking)linking.push(pass);
+else loadUniforms(pass);
+return pass
+}
+function loadUniforms({p,u}){
 if(!gl.getProgramParameter(p,gl.LINK_STATUS))throw Error(gl.getProgramInfoLog(p));
-const u={};
-for(let i=0;i<gl.getProgramParameter(p,gl.ACTIVE_UNIFORMS);i++){
+const count=gl.getProgramParameter(p,gl.ACTIVE_UNIFORMS);
+for(let i=0;i<count;i++){
 let a=gl.getActiveUniform(p,i);u[a.name]=gl.getUniformLocation(p,a.name)
 }
-return {p,u}
+}
+// Check for completion without waiting for each shader in turn.
+async function finishLinking(){
+ if(!linking)return;
+ const passes=linking;
+ linking=null;
+ while(!gl.isContextLost()&&passes.some(({p})=>!gl.getProgramParameter(p,parallel.COMPLETION_STATUS_KHR)))await afterScenePaint();
+ for(const pass of passes)loadUniforms(pass)
 }
 function use(q,tx=[],params={}){
 const u=q.u;gl.useProgram(q.p);
@@ -253,7 +275,9 @@ for(let i=0;i<tx.length;i++)bindTex(i,tx[i],u['t'+i]);
 function upload(o){for(let k in o){let v=o[k],l=u[k];if(l==null)continue;
 if(typeof v==='number')gl.uniform1f(l,v);else gl['uniform'+v.length+'fv'](l,v)
 }}
-upload(frameParams);upload(params);
+// The uniforms of a program survive switching to another layer.
+if(q.frame!==frameParams){upload(frameParams);q.frame=frameParams}
+upload(params);
 return u
 }
 function bindTex(i,t,l){
@@ -298,7 +322,7 @@ for(let i=1;i<5;i++)gl.disableVertexAttribArray(i)
 }
 function paint(){gl.drawArrays(gl.TRIANGLE_STRIP,0,4)}
 function noiseMap(){
-let c=makeCanvas(),w=c.width=c.height=512,g=c.getContext('2d'),d=g.createImageData(w,w);
+let c=makeCanvas(),w=c.width=c.height=512,g=c.getContext('2d',{willReadFrequently:true}),d=g.createImageData(w,w);
 const rand=rng(195461);
 for(let i=0;i<d.data.length;i+=4){d.data[i]=rand()*255;d.data[i+1]=rand()*255;d.data[i+2]=rand()*255;d.data[i+3]=255}
 g.putImageData(d,0,0);return c
@@ -392,7 +416,7 @@ return dest.t
 }
 function firmament(){
 const c=makeCanvas(),n=c.width=c.height=768;
-const g=c.getContext('2d'),rand=rng(6287);
+const g=c.getContext('2d',{willReadFrequently:true}),rand=rng(6287);
 for(let i=0;i<1950;i++){
 const x=rand()*n,y=rand()*n,b=rand()**6,r=.46+1.85*b;
 g.globalAlpha=.48+.51*rand();
@@ -462,7 +486,7 @@ return night;
 }
 `;
 function lunaCanvas(){
-let c=firmament(),g=c.getContext('2d'),n=c.width;
+let c=firmament(),g=c.getContext('2d',{willReadFrequently:true}),n=c.width;
 g.translate(n/2,n/2);g.scale(n/2,n/2);
 g.globalAlpha=1;g.globalCompositeOperation='destination-over';g.fillStyle='#161139';
 g.beginPath();g.arc(0,0,.869,0,TAU);g.fill();g.globalCompositeOperation='source-over';
@@ -1073,8 +1097,19 @@ mark(x,y,radius,radius*(1+.5*dir),.11*sin(phase),1,1.14,op*(.37+.62*pulse),n*dep
 }
 }
 }
-function wind(group){
-cursor=0;
+// Build the five wind layers together. Upload once before the first draw;
+// the same buffer is then sampled in the original painter's order.
+const windStart=new Uint32Array(6);
+function prepareWind(){
+ cursor=0;
+ for(let group=0;group<5;group++){
+  appendWind(group);
+  windStart[group+1]=cursor/8
+ }
+ gl.bindBuffer(gl.ARRAY_BUFFER,stream);
+ gl.bufferData(gl.ARRAY_BUFFER,vertices.subarray(0,cursor),gl.DYNAMIC_DRAW)
+}
+function appendWind(group){
 if(group===3||group===2){silk(0,group);silk(1,group)}
 if(group===0){
 for(let s of [-1,1]){
@@ -1094,14 +1129,16 @@ let rad=(i%2?.282:.344)*S;
 mark(rad*cos(a)-mx*.03,cy+rad*sin(a)-my*.018,.035,.046,0,1,1.5,op*.97,0)
 }
 }
-if(!cursor)return;
+}
+function wind(group){
+const first=windStart[group],count=windStart[group+1]-first;
+if(!count)return;
 gl.bindBuffer(gl.ARRAY_BUFFER,stream);
-gl.bufferData(gl.ARRAY_BUFFER,vertices.subarray(0,cursor),gl.DYNAMIC_DRAW);
 attrib(0,2,8,0);attrib(1,2,8,2);attrib(2,4,8,4);
-use(passes.wind);gl.drawArrays(gl.TRIANGLES,0,cursor/8);readyQuad()
+use(passes.wind);gl.drawArrays(gl.TRIANGLES,first,count);readyQuad()
 }
 function lancets(size){
-const c=makeCanvas(),g=c.getContext('2d'),rand=rng(8219036);
+const c=makeCanvas(),g=c.getContext('2d',{willReadFrequently:true}),rand=rng(8219036);
 c.width=c.height=size;
 g.translate(size*.5,size*.5);g.scale(size/2048,size/2048);
 const ink='#0e071e',brass='#ba6743',gold='#ffcf87',ivory='#ffe9bc';
@@ -1759,7 +1796,12 @@ let q=(i%5===0?.009:.002)*z;
 a.beginPath();a.ellipse((u-.5)*A-.063*mx+.039*cos(t*.38+phi*23),((v+t*.035)%1)*.82,q,q*.52,t*1.7+phi*40,0,TAU);a.fill()
 }
 if(margin)a.restore();
-g.setTransform(1,0,0,1,0,0);g.fillStyle='#210e2e';g.fillRect(0,h0,W,H-h0);
+g.setTransform(1,0,0,1,0,0);
+if(margin){
+ // The 2D canvas retains the last full frame behind the opaque sheets.
+ g.save();g.beginPath();g.rect(margin,0,W-2*margin,H);g.clip()
+}
+g.fillStyle='#210e2e';g.fillRect(0,h0,W,H-h0);
 g.drawImage(fb,0,0,W,h0,0,0,W,h0);
 g.globalAlpha=.82;
 for(let j=h0;j<H;j+=inc){
@@ -1780,6 +1822,7 @@ g.restore();
 let f=min(1,A*.49+.21);
 put(img.rose,-A*.5+.185*f-mx*.053,.853-my*.041,.63*f,.63*f,-.17+.02*sin(t*.43));
 put(img.rose,A*.5-.185*f-mx*.069,.9-my*.05,-.64*f,.64*f,.037*sin(t*.42));
+if(margin)g.restore();
 }
 let canvasEcho;
 function paintGlass2D(){
@@ -1832,7 +1875,7 @@ g.restore()
 }
 let startMidnight=options.get('night')==='1';
 let time=0,mouse=[0,0],want=[0,0],pos=[.5,.5],flash=0,last=0,down=null,rev=startMidnight?0:1,turn=1;
-let busy=false,raf=0;
+let busy=false,raf=0,hover=null;
 const moonDiameter=.156, transitionDuration=2.65;
 let clockSeconds=0;
 function advanceClock(dt){
@@ -1851,7 +1894,7 @@ return {dial,short:dial-.97+clockSeconds*.026,long:dial+.89+ticks*TAU/60-2*TAU*k
 // The paper covers both sides for the first part of the tear. Keep the
 // previous full frame in the hidden margins and update the opening ahead
 // of the tear. Always run the final reflection and compositing passes.
-let opening=0;
+let opening=0,covered=false;
 function coveredMargin(){
  if(!opening||frost>0||turn<1)return 0;
  const elapsed=performance.timeOrigin+performance.now()-opening;
@@ -1862,33 +1905,61 @@ function coveredMargin(){
  if(elapsed<0||split>=600){opening=0;return 0}
  return Math.floor(W*min(.32,(600-split)*.0014))
 }
-function resize(){
-opening=0;
+function resize(viewportOnly=false){
 // The curtain and garden share a 3840 px long edge at every aspect ratio.
 const w=max(1,innerWidth),h=max(1,innerHeight);
 const dpi=3840/max(w,h);
-W=garden.width=max(1,Math.round(w*dpi));H=garden.height=max(1,Math.round(h*dpi));
+const width=max(1,Math.round(w*dpi)),height=max(1,Math.round(h*dpi));
+// A density change can resize the CSS viewport without changing a single
+// scene pixel. Keep the current frame and render targets in that case.
+if(viewportOnly&&W===width&&H===height)return false;
+opening=0;
+W=width;H=height;
+// Shrink first on rotation to avoid allocating an intermediate 3840 square.
+if(garden.height>H)garden.height=H;
+if(garden.width!==W)garden.width=W;
+if(garden.height!==H)garden.height=H;
 A=W/H;S=min(1,A/.94);cy=.402+.042*(1.-S);horizon=.748-.032*(1.-S);
 if(gl){
 scene=target(W,H,scene);
 let w1=Math.ceil(W/7),h1=Math.ceil(H/7);
 bloom1=target(w1,h1,bloom1);bloom2=target(w1,h1,bloom2)
 }
-lake.reset();invalidateGlass()
+lake.reset();invalidateGlass();
+return true
 }
+// On a worker, submit the current camera pose before computing the next
+// ripple texture. A task (unlike a microtask) lets OffscreenCanvas present
+// when the animation callback returns. Never queue a backlog of simulations.
+const waterQueue=threaded&&gl?new MessageChannel():null;
+let waterPending=false;
+if(waterQueue)waterQueue.port1.onmessage=()=>{
+ waterPending=false;
+ if(!busy&&!hidden)lake.update(time)
+};
 function render(t,x,y,n=0,k=0,r=0){
 frameParams={T:t,M:[x,y],N:n,K:k,R:r,A,S,cy,HZ:horizon,P:pos,D:flash,resolution:[W,H]};
-lake.update(t);
+if(!waterQueue)lake.update(t);
+else if(!lake.path.length&&!lake.rest)lake.lastTime=t;
+else if(!waterPending){
+ waterPending=true;
+ waterQueue.port2.postMessage(0)
+}
 if(!gl){if(frost>0)paintGlass2D();else fallback();return}
 if(frost>0){renderGlass();return}
 compose(null)
 }
 function compose(destination){
+prepareWind();
 const margin=coveredMargin();
-if(margin){gl.enable(gl.SCISSOR_TEST);gl.scissor(margin,0,W-2*margin,H)}
+// The water samples the scene above the horizon. Keep the reflection
+// blur and five bloom texels below it. The lens and glass need all rows.
+const guard=Math.ceil(.005*H+5*H/bloom1.h)+2;
+const skip=frost>0||turn<1?0:max(0,Math.floor(H*(1-horizon))-guard);
+if(margin||skip){gl.enable(gl.SCISSOR_TEST);gl.scissor(margin,skip,W-2*margin,H-skip)}
 readyQuad();output(scene);over(0);use(passes.sky,[art.sky,art.noise]);paint();over();
 cities(0);gears();wind(0);mechanism();wind(1);cities(1);wind(2);
-if(margin)gl.disable(gl.SCISSOR_TEST);
+if(margin||skip)gl.disable(gl.SCISSOR_TEST);
 finish(destination);wind(3);roses();wind(4)
 }
 function draw(){
@@ -1917,7 +1988,10 @@ lake.touch(pos[0],pos[1],press,e.timeStamp);
 trackMotion(e)
 }
 function tick(stamp){
-raf=0;if(hidden||busy)return;
+raf=0;if(hidden||busy||covered)return;
+// Sample hover on the garden clock. The lake interpolates between samples,
+// so a high polling rate need not enqueue extra ripple work for this frame.
+if(hover){aim(hover);hover=null}
 // Keep the garden on the same visible-time clock as the opening curtain.
 // The water simulation bounds its own substeps. Visibility changes reset last.
 const dt=last?max(0,(stamp-last)/1000):0;last=stamp;
@@ -1929,7 +2003,7 @@ for(let i=0;i<2;i++)mouse[i]+=(want[i]-mouse[i])*(1-Math.exp(-11.6*dt*(1.-smooth
 flash*=Math.exp(-dt*.84);
 draw();wake()
 }
-function wake(){if(!raf&&!hidden)raf=requestAnimationFrame(tick)}
+function wake(){if(!raf&&!hidden&&!covered)raf=requestAnimationFrame(tick)}
 function controls(){
 listen(function handle(e){
  e.timeStamp=performance.now();
@@ -1937,11 +2011,19 @@ listen(function handle(e){
   case 'viewport':{
    const changed=innerWidth!==e.width||innerHeight!==e.height;
    innerWidth=e.width;innerHeight=e.height;
-   if(e.hidden!==hidden){hidden=e.hidden;down=null;last=0;lake.leave()}
-   if(changed)resize();
+   if(e.hidden!==hidden){hidden=e.hidden;hover=null;down=null;last=0;lake.leave()}
+   if(changed){
+    hover=null;
+    const resized=resize(true);
+    if(resized&&covered&&!hidden&&!busy)draw()
+   }
    wake();return
   }
-  case 'opening':opening=e.start;return;
+  case 'covered':
+   // The foreground still covers every pixel. Retain the first frame and
+   // keep accepting input, without drawing until the opening countdown.
+   covered=true;last=0;return;
+  case 'opening':covered=false;opening=e.start;wake();return;
   case 'input':
    e.port.onmessage=({data})=>{
     if(!Array.isArray(data))return;
@@ -1955,16 +2037,19 @@ listen(function handle(e){
     handle({type:kind,pointerId:id,pointerType,button,buttons,clientX:x*innerWidth,clientY:y*innerHeight});
    };
    return;
-  case 'pointermove':aim(e);return;
+  case 'pointermove':
+   if(e.pointerType==='mouse'&&!down)hover=e;
+   else aim(e);
+   return;
   case 'pointerdown':
    if(e.button!==0||down)return;
-   aim(e,true);
+   hover=null;aim(e,true);
    down={id:e.pointerId,x:e.clientX,y:e.clientY,at:e.timeStamp,held:false,
     distance:0,slop:e.pointerType==='touch'?15:9,mouse:e.pointerType==='mouse'};
    return;
   case 'pointercancel':
   case 'leave':
-   down=null;want=[0,0];lake.leave();return;
+   hover=null;down=null;want=[0,0];lake.leave();return;
   case 'pointerup':{
    if(down?.id!==e.pointerId)return;
    trackMotion(e);
@@ -2026,7 +2111,7 @@ const pending=decodeParallel(unpackText());
 void pending.catch(()=>{});
 await prepareSceneInBatches(gl?prepareGLSteps():setup2DSteps());
 await pending;
-if(gl)await prepareSceneInBatches(uploadImageSteps());
+if(gl){await finishLinking();await prepareSceneInBatches(uploadImageSteps())}
 controls();draw();
 requestAnimationFrame(()=>{
  report({renderer:gl?'webgl2':'canvas',mode:rev?'day':'night'});

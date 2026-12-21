@@ -1,0 +1,3 @@
+{{- $path := .Params.loading -}}
+{{- $intro := resources.Get $path | resources.ExecuteAsTemplate $path . | fingerprint -}}
+{{- return $intro -}}

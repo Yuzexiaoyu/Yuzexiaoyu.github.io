@@ -3,7 +3,7 @@
 {{ define "right-sidebar" }}{{ end }}
 {{ define "main" }}
 {{ $dataSource := .Site.Params.workshop.dataSource | default "static" }}
-<div class="wk-topic" data-workshop="topic" data-topic="expedition-33" data-workshop-source="{{ $dataSource }}">
+<div class="wk-topic" data-workshop="topic" data-topic="expedition-33" data-topic-loading data-workshop-source="{{ $dataSource }}">
   {{- $imprintCSS := resources.Get "scss/expedition-imprint.scss" | css.Sass | minify | fingerprint }}
   {{- $imprintJS := resources.Get "ts/expedition-imprint.ts" | js.Build (dict "format" "esm" "minify" hugo.IsProduction) | fingerprint }}
   <link rel="stylesheet" href="{{ $imprintCSS.RelPermalink }}">
@@ -18,13 +18,25 @@
     {{ partial "workshop/expedition-music.html" . }}
     <div class="wk-topic-wallpaper" aria-hidden="true">
       {{ $background := resources.Get .Params.background | fingerprint }}
-      <iframe data-topic-background="{{ $background.RelPermalink }}" title="远征 33 · 暮海 · 回澜" tabindex="-1" sandbox="allow-scripts" referrerpolicy="no-referrer"></iframe>
+      {{ $loading := partial "workshop/expedition-intro.html" . }}
+      <div class="wk-topic-still" style="background-image:url('{{ .Params.cover | relURL }}')" hidden></div>
+      <iframe data-topic-background="{{ $background.RelPermalink }}" data-topic-bytes="{{ len $background.Content }}" title="远征 33 · 暮海 · 回澜" tabindex="-1" sandbox="allow-scripts" referrerpolicy="no-referrer"></iframe>
+      <iframe class="wk-topic-loading-frame" data-topic-intro="{{ $loading.RelPermalink }}" title="远征 33 · 花葬" tabindex="-1" sandbox="allow-scripts" referrerpolicy="no-referrer" hidden></iframe>
+      <picture class="wk-topic-poster" hidden>
+        {{ with resources.Get "prints/expedition-33/intro-tall.avif" | fingerprint }}
+          <source media="(max-aspect-ratio: 1/1)" srcset="{{ .RelPermalink }}">
+        {{ end }}
+        {{ with resources.Get "prints/expedition-33/intro-wide.avif" | fingerprint }}
+          <img alt="" fetchpriority="high" src="{{ .RelPermalink }}">
+        {{ end }}
+      </picture>
     </div>
     <div class="wk-shell wk-topic-inner">
       <div class="wk-breadcrumb">
         <a href="{{ "prints/" | relURL }}" data-topic-back-workshop>← 返回工坊</a>
         <button type="button" class="wk-text-link" data-topic-music-play hidden>播放配乐</button>
       </div>
+      <p class="wk-topic-status" role="status" data-topic-background-status hidden>动态背景暂未加载，当前显示静态封面。</p>
     </div>
     {{ partial "workshop/topic-items.html" (dict "dataSource" $dataSource "topic" "expedition-33") }}
     {{ partial "workshop/topic-inline.html" . }}

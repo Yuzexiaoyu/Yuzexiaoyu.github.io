@@ -268,6 +268,56 @@ test('direct mobile entry renders and rotates while the workshop requests fail',
   } finally { await page.close(); }
 });
 
+test('only the cover triggers image hover and zoom never extends its hit area', async () => {
+  const page = await browser.newPage({viewport:{width:1440, height:900}});
+  try {
+    await page.goto(topic);
+    const card = page.locator('[data-topic-item]').first();
+    const cover = card.locator('.wk-card-image');
+    await cover.waitFor();
+    await card.evaluate(el => Promise.all(el.getAnimations().map(animation => animation.finished)));
+    const bounds = await cover.boundingBox();
+    const highlighted = () => cover.evaluate(el => getComputedStyle(el).outlineStyle === 'solid');
+    for (const reducedMotion of ['no-preference', 'reduce']) {
+      await page.emulateMedia({reducedMotion});
+      await cover.hover();
+      assert.ok(await highlighted());
+      const zoom = await cover.evaluate(async el => {
+        const image = el.querySelector('img');
+        await Promise.all(image.getAnimations().map(animation => animation.finished));
+        return image.getBoundingClientRect().width / el.getBoundingClientRect().width;
+      });
+      assert.equal(zoom > 1, reducedMotion === 'no-preference');
+      await page.mouse.move(bounds.x + bounds.width + 2, bounds.y + bounds.height / 2);
+      assert.equal(await highlighted(), false);
+      assert.equal(await card.evaluate(el => el.matches(':hover')), false);
+      for (const selector of ['h3', '.wk-card-price']) {
+        await card.locator(selector).hover();
+        assert.equal(await highlighted(), false);
+      }
+    }
+  } finally { await page.close(); }
+});
+
+test('another item opens even before the previous dialog dispatches close', async () => {
+  const page = await browser.newPage();
+  try {
+    await page.goto(topic);
+    const cards = page.locator('[data-topic-item][aria-haspopup="dialog"]');
+    await cards.nth(1).waitFor();
+    const name = await cards.nth(1).locator('h3').textContent();
+    await cards.evaluateAll(([first, second]) => {
+      first.click();
+      document.querySelector('[data-topic-detail][open]').close();
+      second.click();
+    });
+    const dialog = page.getByRole('dialog', {name, exact:true});
+    await dialog.locator('[data-price]').waitFor();
+    await page.keyboard.press('Escape');
+    await page.waitForFunction(() => document.activeElement === document.querySelectorAll('[data-topic-item]')[1]);
+  } finally { await page.close(); }
+});
+
 test('mobile wallpaper keeps its crop when the visible area grows or shrinks', async () => {
   const page = await browser.newPage(devices['iPhone 13']);
   try {
@@ -312,14 +362,23 @@ test('topic cards and details stay over the animated wallpaper on desktop and mo
       assert.equal(await cards.locator('.wk-badge').count(), 0);
       assert.deepEqual(await cards.locator('.wk-card-price').allTextContents(), ['¥15', '¥15']);
       const scene = await backgroundReady(page);
-      assert.ok(await cards.evaluateAll(items => {
+      // Dusk maps the painting to 16:9, then crops around the image's vertical anchor.
+      const waterline = await scene.evaluate(root => {
+        const height = Math.max(root.clientHeight, root.clientWidth * 9 / 16);
+        const anchor = parseFloat(root.querySelector('img').style.objectPosition.split(' ')[1]) / 100;
+        return height * 602 / 941 - (height - root.clientHeight) * anchor;
+      });
+      assert.ok(await cards.evaluateAll((items, horizon) => {
         const backdrop = document.querySelector('iframe[data-topic-background]').getBoundingClientRect();
+        const cart = document.querySelector('[data-open-cart]').getBoundingClientRect();
         return window.scrollY === 0 && items.every(item => {
           const card = item.getBoundingClientRect();
+          const clearsMonolith = card.top >= backdrop.top + horizon || card.right <= backdrop.left + backdrop.width * .35;
+          const clearsCart = card.bottom <= cart.top || card.right <= cart.left;
           return card.top >= Math.max(0, backdrop.top) && card.bottom <= Math.min(innerHeight, backdrop.bottom) + 1 &&
-            card.left >= backdrop.left && card.right <= backdrop.right;
+            card.left >= backdrop.left && card.right <= backdrop.right && clearsMonolith && clearsCart;
         });
-      }));
+      }, waterline));
       const first = cards.first();
       const coverWidth = (await first.locator('img').boundingBox()).width;
       const desktop = await page.locator('html').getAttribute('data-ui') !== 'mobile';
@@ -351,6 +410,7 @@ test('topic cards and details stay over the animated wallpaper on desktop and mo
         return getComputedStyle(material).borderTopWidth==='0px'&&material.getBoundingClientRect().top>=palette.getBoundingClientRect().bottom;
       }));
       await visiblePhoto(panel, cover);
+      assert.equal(await panel.locator('model-viewer').count(), 0, 'Photo detail should not construct a 3D viewer');
       for (const card of await cards.all()) assert.equal(await card.isVisible(), false);
       assert.deepEqual(await wallpaper.boundingBox(), wallpaperBounds);
       if (desktop) {
@@ -607,7 +667,7 @@ for (const device of ['Desktop Chrome', 'Pixel 7']) {
   }
 }
 
-test('a topic visit does not block its cards while the animation download is unfinished', async () => {
+test('the petal dissolve hides products and cart until the background and reveal both finish', async () => {
   const page = await browser.newPage(devices['Pixel 7']);
   const requests = trackBackground(page);
   let release;
@@ -626,9 +686,19 @@ test('a topic visit does not block its cards while the animation download is unf
     const [request] = await Promise.all([page.waitForRequest(backgroundURL), card.tap()]);
     assert.equal(request.resourceType(), 'fetch');
     await page.waitForURL(topic);
-    await page.locator('[data-topic-item]').first().waitFor();
+    const product = page.locator('[data-topic-item]').first();
+    const cart = page.locator('[data-open-cart]');
+    await product.waitFor({state:'attached'});
+    await page.frameLocator('[data-topic-intro]').locator('#meter').waitFor();
+    assert.ok(await product.isHidden() && await cart.isHidden());
+    assert.ok(await page.locator('[data-topic-back-workshop]').isVisible());
     release();
     await backgroundReady(page);
+    await page.frameLocator('[data-topic-intro]').locator('#meter[aria-valuenow="100"]').waitFor();
+    assert.ok(await product.isHidden() && await cart.isHidden());
+    await product.waitFor();
+    await cart.waitFor();
+    assert.equal(await page.locator('[data-topic-intro]').getAttribute('src'),null);
     assert.match(await page.locator(frameSelector).getAttribute('src'), /^blob:/);
     assert.deepEqual(requests, [new URL(request.url()).pathname]);
   } finally { release(); await page.close(); }
@@ -729,6 +799,7 @@ test('the workshop topic is usable while its catalog and bundle requests are sti
     await page.waitForFunction(()=>document.querySelector('[data-topic-music]')?.currentTime>.2);
     assert.match(await page.locator('[data-topic-music]').evaluate(audio=>audio.currentSrc),/\/lumiere-aac-v3\.m4a$/);
     const cards = page.locator('[data-topic-grid] a[data-topic-item]');
+    await cards.first().waitFor();
     const before = await cards.evaluateAll(nodes => {
       window.topicSeeds = nodes.map(card => [card, card.querySelector('img')]);
       return nodes.map(card => ({url:card.href, price:card.querySelector('.wk-card-price').textContent}));
@@ -867,8 +938,12 @@ test('denied audio autoplay leaves Dusk running and allows manual music playback
   try {
     await page.addInitScript(() => {
       const play = HTMLMediaElement.prototype.play;
+      // Browser automation can activate the page before the reveal. Block
+      // exactly the automatic attempt and keep the real manual decoder.
+      let blocked = false;
       HTMLMediaElement.prototype.play = function () {
-        if (this.matches('[data-topic-music]') && !navigator.userActivation.isActive) {
+        if (this.matches('[data-topic-music]') && !blocked) {
+          blocked = true;
           return Promise.reject(new DOMException('Gesture required','NotAllowedError'));
         }
         return play.call(this);

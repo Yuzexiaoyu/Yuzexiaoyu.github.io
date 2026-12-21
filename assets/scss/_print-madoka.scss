@@ -11,30 +11,16 @@ body.template-workshop {
     }
 
     .wk-topic-wallpaper { background: #180e2b; }
-    .wk-topic-poster {
-      position: absolute;
-      inset: 0;
-      background: #761713;
-      pointer-events: none;
-      img { width: 100%; height: 100%; max-width: none; object-fit: fill; }
-    }
-    .wk-topic-still {
-      position: absolute;
-      inset: 0;
-      background-position: center;
-      background-size: cover;
-      background-repeat: no-repeat;
-      pointer-events: none;
-    }
+    .wk-topic-poster { background: #761713; }
+    .wk-topic-still { background-position: center; }
     .wk-topic-wallpaper > iframe[data-topic-background] {
       opacity: 0;
       transition: opacity .18s ease;
       &.is-ready { opacity: 1; }
     }
-    .wk-topic-wallpaper .wk-topic-loading-frame[hidden] { display: none; }
     .wk-topic-scene:not(:has(> .wk-topic-inline:not([hidden]))) > .wk-topic-wallpaper::after,
     .wk-topic-wallpaper:has(> .wk-topic-loading-frame:not([hidden]))::after { display: none; }
     .wk-topic-wallpaper > iframe { pointer-events: none; }
-    [data-topic-back-workshop] { color: #fff1df; text-shadow: 0 2px 8px #17091e; }
+    :is([data-topic-back-workshop], [data-topic-music-play]) { color: #fff1df; text-shadow: 0 2px 8px #17091e; }
   }
 }

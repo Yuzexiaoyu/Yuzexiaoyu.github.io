@@ -2,7 +2,7 @@
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; base-uri 'none'; form-action 'none'; img-src blob:; script-src 'sha256-3LmgdGLKFVR6V6vf6YvS3w6dtv7LoxXjMLGj/znP/ac='; style-src 'sha256-w+oLhFlhpPDQohxki9Wgxxzmk84HQymbYgC5fSlQ9yQ='">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; base-uri 'none'; form-action 'none'; img-src blob:; script-src 'sha256-GT8vbJm9Us+KpFNFfr+jFXdvRvX3askWeM3BeZbCLg8='; style-src 'sha256-w+oLhFlhpPDQohxki9Wgxxzmk84HQymbYgC5fSlQ9yQ='">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="color-scheme" content="dark">
 <title>远征 33 · 暮海 4K · 回澜</title>
@@ -735,7 +735,18 @@ function loop(now){
 raf=0;if(!running())return;if(!prev)prev=clock=now;if(now>prev&&(!interval||now-clock>=interval-1)){
 t+=min(.063,(now-prev)*.001);prev=now;if(interval)clock+=interval*max(1,Math.floor((now-clock+1)/interval));try{paint();}catch{stop();return;}}
 raf=requestAnimationFrame(loop);}
-const running=()=>started&&!document.hidden;function sync(){
+// Share the workshop intro's opaque-frame handshake. Leave the first paint
+// intact while the loading scene is still covering the sea.
+const host=new URL(location.href).origin;
+let covered=false;
+addEventListener('message',event=>{
+ if(event.source!==parent||event.origin!==host)return;
+ if(event.data==='madoka-scene-covered')covered=true;
+ else if(Number.isFinite(event.data?.madokaOpening))covered=false;
+ else return;
+ sync();
+});
+const running=()=>started&&!covered&&!document.hidden;function sync(){
 if(raf)cancelAnimationFrame(raf);prev=clock=raf=0;if(running())raf=requestAnimationFrame(loop);}
 function init(){
 const field=_16(),_b=_r();const useGL=params.get('renderer')!=='canvas';let gl;try{gl=useGL&&_7.getContext('webgl2',{alpha:true,premultipliedAlpha:false,
@@ -750,10 +761,15 @@ if(_7===hardware)return;let next;try{next=_1a(gl,field,_b);}catch{return;}
 _7.replaceWith(hardware);box.insertBefore(hardware,air);_7=hardware;engine=next;box.dataset.renderer='webgl2';lastW=width=0;resize();sync();});}catch(e){console.warn(e);_19();}
 }else _19();started=true;resize();box.classList.add('ready');sync();if(window.ResizeObserver)new ResizeObserver(resize).observe(box);else window.addEventListener('resize',resize);window.addEventListener('pageshow',sync);document.addEventListener('visibilitychange',sync);}
 function stop(){
-started=false;box.classList.remove('ready');sync();}
+started=false;box.classList.remove('ready');sync();parent.postMessage('madoka-scene-failed',host);}
 function prepare(){
-art=_e;art.setAttribute('aria-hidden','true');try{init();}catch{stop();}}
-_e.addEventListener('load',prepare,{once:true});unpack(_e);})();
+art=_e;art.setAttribute('aria-hidden','true');try{
+ init();
+ requestAnimationFrame(()=>{if(started)parent.postMessage('madoka-scene-ready',host)});
+}catch{stop();}}
+_e.addEventListener('error',stop,{once:true});
+_e.addEventListener('load',prepare,{once:true});
+try{unpack(_e)}catch{stop()}})();
 </script>
 </body>
 </html>
