@@ -50,6 +50,39 @@ async function checkFlight(scope, add) {
 }
 
 for (const [name, device] of cartDevices) {
+  test(`${name} cart and generated list follow the current page with the same saved item`, async () => {
+    const page = await browser.newPage(device);
+    const color = (selector, property = 'backgroundColor') =>
+      page.locator(selector).evaluate((node, key) => getComputedStyle(node)[key], property);
+    try {
+      await page.goto(base + '/prints/');
+      await openKeychainDetail(page);
+      await page.locator('[data-add-cart]').click();
+      const themes = new Map();
+      for (const path of ['detail', 'expedition-33', 'madoka', 'catalog']) {
+        if (path !== 'detail') await page.goto(base + (path === 'catalog' ? '/prints/' : `/prints/${path}/`));
+        await page.locator('[data-open-cart]').click();
+        await page.mouse.move(0, 0);
+        const panel = await color('[data-cart]');
+        const accent = await color('[data-cart-total]', 'color');
+        const primary = await color('[data-cart-checkout]');
+        assert.equal(await color('[data-open-cart]', 'color'), accent, path);
+        await page.locator('[data-cart-checkout]').click();
+        await page.locator('[data-contact-dialog]').waitFor();
+        assert.equal(await color('[data-contact-dialog]'), panel, path);
+        assert.equal(await color('[data-copy-qq]'), primary, path);
+        assert.match(await page.locator('[data-contact-text]').inputValue(), /33号远征队钥匙扣/);
+        themes.set(path, {panel, accent, primary});
+      }
+      assert.deepEqual(themes.get('detail'), themes.get('expedition-33'));
+      for (const key of ['panel', 'accent', 'primary']) {
+        assert.equal(new Set([...themes.values()].map(theme => theme[key])).size, 3, key);
+      }
+    } finally {
+      await page.close();
+    }
+  });
+
   test(`${name} cart keeps variants and quantities across detail, topic and reload`, async () => {
     const page = await browser.newPage(device);
     const errors = [];

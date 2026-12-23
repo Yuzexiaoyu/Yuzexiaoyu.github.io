@@ -134,10 +134,10 @@ body.template-workshop {
       height: 24px;
       margin: auto;
       border-radius: 6px;
-      background: var(--wk-cart-step-bg, #203142);
+      background: var(--wk-cart-control-bg, #203142);
       pointer-events: none;
     }
-    &:is(:hover, :focus-visible):not(:disabled)::before { background: var(--wk-cart-step-hover, #304860); }
+    &:is(:hover, :focus-visible):not(:disabled)::before { background: var(--wk-cart-control-hover, #304860); }
   }
   @media (pointer: coarse) {
     .wk-cart-quantity button { width: 36px; height: 40px; }
@@ -190,7 +190,56 @@ body.template-workshop {
   }
 }
 
-body.template-workshop :is([data-topic="expedition-33"], [data-workshop="detail"][data-expedition-detail]) {
+// The cart and the generated list are sibling dialogs under the same workshop root.
+body.template-workshop [data-workshop][data-topic="madoka"] {
+  --wk-cart-bg: #21142f;
+  --wk-cart-ink: #fff1df;
+  --wk-cart-muted: #dec3d9;
+  --wk-topic-accent: #ffb7d5;
+  --wk-cart-border: #d897bd99;
+  --wk-cart-rule: #f4bada40;
+  --wk-cart-control-bg: #402542;
+  --wk-cart-control-hover: #5e345b;
+  --wk-cart-control-ink: #f6d8ed;
+  --wk-cart-primary: var(--wk-topic-accent);
+  --wk-cart-primary-hover: #ffd2e5;
+  --wk-cart-primary-ink: #37162e;
+
+  .wk-cart-fab {
+    color: var(--wk-topic-accent);
+    background: #391e42;
+    border-color: #df9ec5;
+    box-shadow: inset 0 0 0 3px var(--wk-cart-bg), 0 4px 14px #17091e99;
+
+    &:is(:hover, :focus-visible) {
+      color: var(--wk-cart-ink);
+      border-color: var(--wk-cart-primary-hover);
+    }
+  }
+  .wk-cart-badge { background: var(--wk-topic-accent); border-color: #391e42; color: var(--wk-cart-primary-ink); }
+  .wk-cart-flight { background: var(--wk-topic-accent); box-shadow: 0 0 9px #ffb7d5bf; }
+  .wk-cart-cover, [data-cart-retry] { background: var(--wk-cart-control-bg); }
+  :is(.wk-cart-quantity button, .wk-cart-remove, [data-cart-retry]) { color: var(--wk-cart-control-ink); }
+  .wk-cart-heading { background: linear-gradient(110deg, #482443, #2d193a 82%); }
+  .wk-cart::backdrop { background: #12071e66; }
+  [data-contact-dialog]::backdrop { background: #12071eba; }
+  .wk-contact-list { background: #170e24; }
+}
+
+body.template-workshop [data-workshop][data-topic="expedition-33"] {
+  --wk-cart-bg: #1e171a;
+  --wk-cart-ink: var(--exp33-ink);
+  --wk-cart-muted: #d8c3b0;
+  --wk-topic-accent: var(--exp33-gold);
+  --wk-cart-border: #b68a5c8c;
+  --wk-cart-rule: var(--exp33-rule);
+  --wk-cart-control-bg: #412c34;
+  --wk-cart-control-hover: #52333d;
+  --wk-cart-control-ink: #f6dfc2;
+  --wk-cart-primary: var(--exp33-wine);
+  --wk-cart-primary-hover: var(--exp33-wine-hover);
+  --wk-cart-primary-ink: #fff0dc;
+
   .wk-cart-fab {
     color: var(--exp33-gold);
     background: #46252f;
@@ -212,20 +261,11 @@ body.template-workshop :is([data-topic="expedition-33"], [data-workshop="detail"
     box-shadow: 0 0 9px #e1aa68bf;
   }
 
-  .wk-cart {
-    --wk-cart-step-bg: #34252b;
-    --wk-cart-step-hover: #52333d;
-    background: #1e171a;
-    color: var(--exp33-ink);
-    border-color: #b68a5c8c;
-    border-radius: 12px;
-  }
+  .wk-cart { border-radius: 12px; }
   .wk-cart::backdrop { background: #10091066; }
-  .wk-cart :focus-visible, .wk-cart-fab:focus-visible { outline-color: var(--exp33-gold); }
-  .wk-cart-heading {
-    background: linear-gradient(110deg, #422933, #261c21 82%);
-    border-color: var(--exp33-rule);
-  }
+  [data-contact-dialog]::backdrop { background: #100910ba; }
+  .wk-contact-list { background: #161114; }
+  .wk-cart-heading { background: linear-gradient(110deg, #422933, #261c21 82%); }
   .wk-cart-heading h2 {
     display: flex;
     align-items: center;
@@ -240,23 +280,38 @@ body.template-workshop :is([data-topic="expedition-33"], [data-workshop="detail"
       clip-path: $exp33-ribbon;
     }
   }
-  .wk-cart-heading .wk-dialog-close { background: #412c34; color: #f6dfc2; }
-  .wk-cart :is(.wk-cart-empty, .wk-cart-item p, .wk-feedback:not(.is-error)) { color: #d8c3b0; }
-  .wk-cart :is(.wk-cart-unavailable, .wk-feedback.is-error) { color: #ffc3aa; }
-  .wk-cart-line, .wk-cart-footer { border-color: var(--exp33-rule); }
   .wk-cart-cover { background: #39292f; border-radius: 4px; }
-  .wk-cart :is(.wk-cart-subtotal, .wk-cart-total strong) { color: var(--exp33-gold); }
-
+  .wk-cart-quantity { --wk-cart-control-bg: #34252b; }
   .wk-cart :is(.wk-cart-quantity button, .wk-cart-remove) { color: #ead3bb; }
-  :is(.wk-cart-remove:hover, .wk-cart-heading button:hover) {
-    background: #52333d;
+  .wk-cart [data-cart-retry] { background: #39292f; color: var(--exp33-ink); }
+}
+
+body.template-workshop [data-workshop]:is([data-topic="madoka"], [data-topic="expedition-33"]) {
+  :is(.wk-cart, [data-contact-dialog]) {
+    background: var(--wk-cart-bg);
+    color: var(--wk-cart-ink);
+    border-color: var(--wk-cart-border);
+
+    :is(.wk-cart-empty, .wk-cart-item p, .wk-feedback:not(.is-error), .wk-contact-heading p) { color: var(--wk-cart-muted); }
+    :is(.wk-cart-unavailable, .wk-feedback.is-error) { color: #ffc3aa; }
+    :is(.wk-dialog-close, .wk-copy-list > span) {
+      background: var(--wk-cart-control-bg);
+      border-color: var(--wk-cart-rule);
+      color: var(--wk-cart-control-ink);
+    }
+    :is(.wk-dialog-close, .wk-cart-remove, [data-cart-retry]):is(:hover, :focus-visible),
+    .wk-copy-list:is(:hover, :focus-visible) > span { background: var(--wk-cart-control-hover); }
   }
-  [data-cart-retry] { background: #39292f; border-color: var(--exp33-rule); color: var(--exp33-ink); }
-  [data-cart-checkout] {
-    background: var(--exp33-wine);
-    color: #fff0dc;
-    &:is(:hover, :focus-visible) { background: var(--exp33-wine-hover); }
+  :is(.wk-cart-heading, .wk-cart-line, .wk-cart-footer, .wk-contact-list, [data-cart-retry]) { border-color: var(--wk-cart-rule); }
+  :is(.wk-cart-subtotal, .wk-cart-total strong, .wk-contact-number strong) { color: var(--wk-topic-accent); }
+  :is(.wk-contact-number, [data-contact-text]) { color: var(--wk-cart-ink); }
+  :is(.wk-add-cart, [data-cart-checkout], [data-copy-qq]) {
+    background: var(--wk-cart-primary);
+    color: var(--wk-cart-primary-ink);
+    &:is(:hover, :focus-visible) { background: var(--wk-cart-primary-hover); }
   }
+  :is(.wk-cart-fab, .wk-add-cart):focus-visible,
+  :is(.wk-cart, [data-contact-dialog]) :focus-visible { outline-color: var(--wk-topic-accent); }
 }
 
 html[data-ui="mobile"] body.template-workshop {

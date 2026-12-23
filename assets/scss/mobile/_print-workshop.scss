@@ -7,8 +7,8 @@ body.template-workshop {
   .wk-nav nav { flex-wrap: wrap; gap: 10px; }
   .wk-eyebrow { font-size: 8px; letter-spacing: 1.5px; margin-bottom: 15px; }
   .wk-text-link { min-height: 36px; }
-  :is([data-workshop="catalog"], [data-workshop="detail"]:not([data-expedition-detail])) :focus-visible {
-    outline-color: var(--wk-theme-blue) !important;
+  :is([data-workshop="catalog"], [data-workshop="detail"], [data-workshop="topic"]) :focus-visible {
+    outline-color: var(--wk-topic-accent, var(--wk-theme-blue)) !important;
   }
   .wk-collection { padding-top: 8px; }
   .wk-catalog-notice {

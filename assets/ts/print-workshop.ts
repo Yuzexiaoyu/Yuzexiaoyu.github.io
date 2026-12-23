@@ -289,6 +289,7 @@ async function detail(root: HTMLElement, signal: AbortSignal, addToCart: AddToCa
     const photos=entry.images;
     const previews=configurable?entry.color_previews:undefined;
     if (!topicItem) {
+      if (entry.topic) root.dataset.topic = entry.topic;
       document.title=`${entry.name} · 雨泽小鱼的工坊`;
       root.querySelector<HTMLElement>('[data-detail-breadcrumb]')!.textContent=entry.name;
       const back = root.querySelector<HTMLAnchorElement>('[data-detail-back]')!;
@@ -649,6 +650,7 @@ async function detail(root: HTMLElement, signal: AbortSignal, addToCart: AddToCa
     },{signal});
   } catch (error) {
     if (abortError(error)) return;
+    if (!topicItem) delete root.dataset.topic;
     delete root.dataset.expeditionDetail;
     container.innerHTML=empty('暂时找不到这件作品',`<p>${e((error as Error).message)}</p>${topicItem?'':'<a class="wk-button wk-secondary" href="/prints/">返回工坊</a>'}`);
   }

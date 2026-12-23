@@ -3,7 +3,7 @@ $exp33-monolith: path("M5 22 C0 16 2 8 9 4 C16 0 24 5 26 12 C27 17 25 21 23 23 C
 $exp33-foil: path("M25 2 L14 20 L12 19 Z M7 17 Q12 20 18 21 L17 23 Q11 22 6 19 Z M8 21 C5 24 9 28 13 24 L15 22 C14 29 6 29 5 24 C5 22 6 21 8 21 Z M10 22 L12 23 L7 30 L5 29 Z M5 28 L8 30 L6 32 L3 30 Z");
 $exp33-title-font: "Songti SC", "Noto Serif CJK SC", SimSun, serif;
 
-body.template-workshop :is([data-topic="expedition-33"], [data-workshop="detail"][data-expedition-detail]) {
+body.template-workshop [data-topic="expedition-33"] {
   --exp33-ink: #f7ebd7;
   --exp33-gold: #ecc790;
   --exp33-rule: #ecc79040;
@@ -356,13 +356,8 @@ body.template-workshop [data-expedition-detail] {
   .wk-view-switch { border: 1px solid var(--exp33-rule); background: #20191c; }
   .wk-view-switch button { color: var(--exp33-ink); }
   .wk-view-switch button.is-active { background: #583039; color: #fff2db; }
-  :is(.wk-dialog-close, .wk-add-cart) { color: #fff0dc; }
-  .wk-dialog-close { background: #3a2830; }
-  .wk-config .wk-add-cart {
-    width: Min(100%, 16rem);
-    background: var(--exp33-wine);
-    &:is(:hover, :focus-visible) { background: var(--exp33-wine-hover); }
-  }
+  .wk-dialog-close { background: #3a2830; color: #fff0dc; }
+  .wk-config .wk-add-cart { width: Min(100%, 16rem); }
   :focus-visible { outline-color: var(--exp33-gold); }
 }
 
