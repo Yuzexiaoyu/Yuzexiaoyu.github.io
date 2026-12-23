@@ -61,7 +61,7 @@ async function expected(page) {
   return page.evaluate(() => ({
     articles:[...new Set([...document.querySelectorAll('.m-home-track .home-article-list[aria-hidden="false"] article:not(.home-pinned-card) .article-title a')].map(a => a.pathname))],
     menu:[...document.querySelectorAll('.m-navigation nav a[href]')].filter(a => a.origin === location.origin && !a.target && a.pathname !== location.pathname).map(a => a.pathname+a.search),
-    firstCover:document.querySelector('.m-home-track [aria-hidden="false"] article:not(.home-pinned-card) .article-image img')?.src
+    firstCover:document.querySelector('.m-home-track [aria-hidden="false"] img[data-nebula]')?.dataset.nebula
   }));
 }
 async function ready(page, targets) {
@@ -97,13 +97,18 @@ async function ready(page, targets) {
         assert.equal(await page.evaluate(() => window.__preloadAudit.requests.length),targets.articles.length);
         const first = targets.articles[0];
         const htmlCount = () => requests.filter(r=>new URL(r.url).pathname===first && r.type==='Fetch').length;
-        const coverCount = () => requests.filter(r=>r.url===targets.firstCover).length;
+        const firstBlob = await page.locator('.m-home-track [aria-hidden="false"] img[data-nebula]').first().evaluate(img=>img.src);
+        assert.match(firstBlob,/^blob:/);
+        const coverCount = () => requests.filter(r=>r.type==='Image' && new URL(r.url).pathname.startsWith('/p/')).length;
+        assert.equal(coverCount(),0);
         const before = {html:htmlCount(),cover:coverCount()};
         await page.locator('.m-home-track article:not(.home-pinned-card) .article-image a').first().tap();
         await page.waitForURL(url=>url.pathname===first);
         await page.locator('.article-content').waitFor();
         await page.waitForTimeout(100);
         assert.equal(htmlCount(),before.html);
+        const hero = await page.locator('.main-article .article-header img[data-nebula]').first().evaluate(img=>[img.dataset.nebula,img.src,img.naturalWidth,img.naturalHeight]);
+        assert.deepEqual(hero,[targets.firstCover,firstBlob,1000,667]);
         assert.equal(coverCount(),before.cover);
         assert.equal(before.html,1);
         const textLength = await page.locator('.article-content').evaluate(el=>el.textContent.length);
@@ -176,17 +181,18 @@ async function ready(page, targets) {
       try {
         // Hold all five responses so a serialized request can never satisfy this check.
         await page.route(batchMatch, async route => { await batchHeld; await route.continue().catch(()=>{}); });
-        await page.route('**/p/*/*.webp', async route => {
+        await page.route('**/workshop-cover-layered-fish.*.webp', async route => {
           await held;
-          // An image error should release the queue just like a decoded cover.
-          if (device && route.request().url().endsWith('/lighthouse.webp')) await route.abort();
+          // Only the workshop cover should use the network on a WebGL-capable device.
+          if (device) await route.abort();
           else await route.continue();
         });
         await page.goto(base+'/',{waitUntil:'domcontentloaded'});
         await page.waitForFunction(()=>window.swupReady && document.querySelector('.home-article-list .article-image img[loading="eager"]'));
         const workshopPage = r => r.type==='Fetch' && new URL(r.url).pathname==='/prints/';
         const article = r => r.type==='Fetch' && new URL(r.url).pathname.startsWith('/p/');
-        assert.ok(requests.some(r=>r.type==='Image' && r.url.includes('/p/')));
+        assert.ok(requests.some(r=>r.url.includes('/workshop-cover-layered-fish.')));
+        assert.ok(!requests.some(r=>r.type==='Image' && new URL(r.url).pathname.startsWith('/p/')));
         assert.ok(!requests.some(r=>batchMatch(new URL(r.url)) || article(r) || isBackground(r)));
         const started = batch.map(pattern=>page.waitForRequest(r=>pattern.test(new URL(r.url()).pathname)));
         release();
@@ -216,12 +222,14 @@ async function ready(page, targets) {
       let releaseCover;
       const held = new Promise(resolve=>{releaseCover=resolve;});
       try {
-        await page.route('**/lighthouse.webp', async route=>{await held;await route.continue().catch(()=>{});});
+        // Exercise the static fallback without requiring an actual GPU failure.
+        await page.addInitScript(()=>Object.defineProperty(window,'OffscreenCanvas',{value:undefined}));
+        await page.route('**/nebula-1.webp', async route=>{await held;await route.continue().catch(()=>{});});
         await Promise.all([
-          page.waitForRequest(request=>request.url().endsWith('/lighthouse.webp')),
+          page.waitForRequest(request=>request.url().endsWith('/nebula-1.webp')),
           page.goto(base+'/',{waitUntil:'domcontentloaded'})
         ]);
-        const cover = '.m-home-track [aria-hidden="false"] img[src$="/lighthouse.webp"]';
+        const cover = '.m-home-track [aria-hidden="false"] img[src$="/nebula-1.webp"]';
         assert.equal(await page.locator(cover).evaluate(image=>image.complete),false);
         assert.ok(!requests.some(isBackground));
         const homeRequests = requests.filter(request=>request.url===base+'/');

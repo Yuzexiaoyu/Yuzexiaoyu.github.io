@@ -177,7 +177,9 @@ window.__runMermaid = async function() {
     {{- with partial "helper/image" (dict "Image" .Params.image "Resources" .Resources) -}}
       {{- $cover := . -}}
       {{- if $isWorkshopCover }}{{ $cover = .Resource | fingerprint }}{{ end -}}
-      <link rel="preload" as="image" href="{{ $cover.Permalink }}">
+      {{- if not (findRE "/nebula-[1-6][.]webp$" $cover.Permalink) -}}
+        <link rel="preload" as="image" href="{{ $cover.Permalink }}">
+      {{- end -}}
     {{- end -}}
   {{- end -}}
 {{- end -}}

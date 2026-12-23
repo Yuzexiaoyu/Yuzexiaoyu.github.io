@@ -683,6 +683,7 @@ document.addEventListener('DOMContentLoaded', function() {
   });
 
   swup.hooks.on('page:view', function() {
+    window.__nebulaCovers?.mount();
     window.__workshopScope.setPage(location.href);
     window.__runBlogPlayer?.();
     if (window.__runWorkshop) window.__runWorkshop();

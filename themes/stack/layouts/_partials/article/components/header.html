@@ -5,9 +5,7 @@
     {{ if $image }}
     <div class="article-image">
         <a href="{{ $Page.RelPermalink }}">
-            <img src="{{ $image.Permalink }}" width="{{ $image.Width }}" height="{{ $image.Height }}"
-                {{ if $IsList }}loading="lazy"{{ else }}loading="eager" fetchpriority="high"{{ end }} decoding="async"
-                alt="Featured image of post {{ $Page.Title }}" />
+            {{ partial "article/cover.html" (dict "image" $image "alt" (printf "Featured image of post %s" $Page.Title) "lazy" $IsList "priority" (not $IsList)) }}
         </a>
     </div>
     {{ end }}

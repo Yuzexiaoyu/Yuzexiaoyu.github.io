@@ -107,9 +107,12 @@ async function refresh(): Promise<void> {
     w.__workshopScope.priority = true;
     // Only visible card covers should hold up the page preload queue.
     const images = current.querySelectorAll<HTMLImageElement>('.article-image img');
-    const decoded = Promise.all(Array.from(images, image => {
+    const decoded = Promise.all(Array.from(images, async image => {
       image.fetchPriority = 'high';
       image.loading = 'eager';
+      // No src until the worker finishes. Only wait for this group's Blob URLs.
+      if (image.dataset.nebula) await window.__nebulaCovers.bind(image);
+      if (signal.aborted) return;
       return image.decode().catch(() => {}); // A broken cover must release the queue, too.
     }));
     await new Promise<void>(resolve => {

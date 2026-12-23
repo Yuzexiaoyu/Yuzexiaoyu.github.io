@@ -212,6 +212,7 @@ class Search {
         for (const item of results) {
             this.list.append(Search.render(item));
         }
+        window.__nebulaCovers?.mount(this.list);
 
         const endTime = performance.now();
 
@@ -314,7 +315,9 @@ class Search {
                 </div>
                 {item.image &&
                     <div class="article-image">
-                        <img src={item.image} loading="lazy" />
+                        {item.image.includes('/nebula-')
+                            ? <img data-nebula={item.image} loading="lazy" alt="" />
+                            : <img src={item.image} loading="lazy" alt="" />}
                     </div>
                 }
             </a>

@@ -4,7 +4,7 @@ date: 2026-06-22
 lastmod: 2026-06-22
 weight: 5
 description: 图的实现与运用。
-image: lights.webp
+image: nebula-5.webp
 comments: true
 ---
 图结构中，结点之间的关系可以是任意的，图中任意两个数据元素都可能相关  

@@ -1,0 +1,14 @@
+{{- $worker := resources.Get "js/nebula-worker.js" | js.Build (dict "minify" true) | fingerprint -}}
+{{- $bootstrap := resources.Get "ts/nebula-covers.ts" | js.Build (dict "minify" true) -}}
+{{- $start := slice -}}
+{{- $pages := slice . -}}
+{{- if .IsHome }}{{ $pages = partial "home/pages.html" . }}{{ end -}}
+{{- range $pages -}}
+  {{- with .Params.image -}}
+    {{- if findRE "^nebula-[1-6][.]webp$" . -}}
+      {{- $start = $start | append (substr . 7 1) -}}
+    {{- end -}}
+  {{- end -}}
+{{- end -}}
+<script data-worker="{{ $worker.RelPermalink }}" data-start="{{ delimit $start "," }}">{{ $bootstrap.Content | safeJS }}</script>
+<style>img[data-nebula]:not([src]){visibility:hidden}</style>

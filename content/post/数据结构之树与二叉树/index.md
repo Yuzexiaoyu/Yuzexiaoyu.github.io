@@ -4,7 +4,7 @@ date: 2026-06-18
 lastmod: 2026-06-22
 weight: 4
 description: 树与二叉树的实现与运用。
-image: ruins.webp
+image: nebula-4.webp
 comments: true
 ---
 ## 树
