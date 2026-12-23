@@ -35,8 +35,10 @@ function render(id: number): Promise<string> {
         worker = new Worker(config.worker!, {name: 'nebula-covers'});
         worker.onerror = worker.onmessageerror = () => stop(true);
         worker.onmessage = ({data}) => {
-          if (!data.blob?.size || !pending.has(data.id)) return stop(true);
-          pending.get(data.id)!(URL.createObjectURL(data.blob));
+          const resolveFrame = pending.get(data.id);
+          if (!resolveFrame) return stop(true);
+          // A shader error on one cover need not cancel the other queued scenes.
+          resolveFrame(data.blob?.size ? URL.createObjectURL(data.blob) : '');
           pending.delete(data.id);
           if (pending.size) armTimeout();
           else stop();
@@ -54,7 +56,7 @@ function bind(img: HTMLImageElement) {
   const existing = mounted.get(img);
   if (existing) return existing;
   const fallback = img.dataset.nebula!;
-  const id = Number(/nebula-([1-6])\.webp$/.exec(fallback)?.[1]);
+  const id = Number(/nebula-([1-7])\.webp$/.exec(fallback)?.[1]);
   const task = render(id).then(url => {
     if (!img.isConnected) return;
     if (url) img.addEventListener('error', () => { img.src = fallback; }, {once: true});

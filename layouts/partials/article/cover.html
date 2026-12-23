@@ -1,6 +1,6 @@
 {{- $image := .image -}}
-{{- $nebula := findRE "/nebula-[1-6][.]webp$" $image.Permalink -}}
-<img {{ if $nebula }}data-nebula="{{ $image.Permalink }}"{{ else }}src="{{ $image.Permalink }}"{{ end }}
+{{- $nebula := findRE "/nebula-[1-7][.]webp$" $image.Permalink -}}
+<img {{ with .class }}class="{{ . }}" {{ end }}{{ if $nebula }}data-nebula="{{ $image.Permalink }}"{{ else }}src="{{ $image.Permalink }}"{{ end }}
     width="{{ $image.Width }}" height="{{ $image.Height }}" alt="{{ .alt }}" decoding="async"
     {{ if .lazy }}loading="lazy"{{ else if .priority }}loading="eager" fetchpriority="high"{{ end }}>
 {{- if $nebula -}}

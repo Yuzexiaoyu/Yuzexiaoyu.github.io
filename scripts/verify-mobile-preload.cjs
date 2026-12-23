@@ -61,7 +61,7 @@ async function expected(page) {
   return page.evaluate(() => ({
     articles:[...new Set([...document.querySelectorAll('.m-home-track .home-article-list[aria-hidden="false"] article:not(.home-pinned-card) .article-title a')].map(a => a.pathname))],
     menu:[...document.querySelectorAll('.m-navigation nav a[href]')].filter(a => a.origin === location.origin && !a.target && a.pathname !== location.pathname).map(a => a.pathname+a.search),
-    firstCover:document.querySelector('.m-home-track [aria-hidden="false"] img[data-nebula]')?.dataset.nebula
+    firstCover:document.querySelector('.m-home-track [aria-hidden="false"] article:not(.home-pinned-card) img[data-nebula]')?.dataset.nebula
   }));
 }
 async function ready(page, targets) {
@@ -97,7 +97,7 @@ async function ready(page, targets) {
         assert.equal(await page.evaluate(() => window.__preloadAudit.requests.length),targets.articles.length);
         const first = targets.articles[0];
         const htmlCount = () => requests.filter(r=>new URL(r.url).pathname===first && r.type==='Fetch').length;
-        const firstBlob = await page.locator('.m-home-track [aria-hidden="false"] img[data-nebula]').first().evaluate(img=>img.src);
+        const firstBlob = await page.locator('.m-home-track [aria-hidden="false"] article:not(.home-pinned-card) img[data-nebula]').first().evaluate(img=>img.src);
         assert.match(firstBlob,/^blob:/);
         const coverCount = () => requests.filter(r=>r.type==='Image' && new URL(r.url).pathname.startsWith('/p/')).length;
         assert.equal(coverCount(),0);
@@ -189,18 +189,21 @@ async function ready(page, targets) {
       try {
         // Hold all five responses so a serialized request can never satisfy this check.
         await page.route(batchMatch, async route => { await batchHeld; await route.continue().catch(()=>{}); });
-        await page.route('**/workshop-cover-layered-fish.*.webp', async route => {
+        // Hold the renderer on desktop and a failing WebP fallback on mobile.
+        if (device) await page.addInitScript(()=>Object.defineProperty(window,'OffscreenCanvas',{value:undefined}));
+        const heldPath = device ? /\/prints\/nebula-7\.webp$/ : /\/js\/nebula-worker\.[a-f0-9]+\.js$/;
+        const intercepted = page.waitForRequest(heldPath);
+        await page.route(heldPath, async route => {
           await held;
-          // Only the workshop cover should use the network on a WebGL-capable device.
           if (device) await route.abort();
           else await route.continue();
         });
         await page.goto(base+'/',{waitUntil:'domcontentloaded'});
+        await intercepted;
         await page.waitForFunction(()=>window.swupReady && document.querySelector('.home-article-list .article-image img[loading="eager"]'));
         const workshopPage = r => r.type==='Fetch' && new URL(r.url).pathname==='/prints/';
         const article = r => r.type==='Fetch' && new URL(r.url).pathname.startsWith('/p/');
-        assert.ok(requests.some(r=>r.url.includes('/workshop-cover-layered-fish.')));
-        assert.ok(!requests.some(r=>r.type==='Image' && new URL(r.url).pathname.startsWith('/p/')));
+        if (!device) assert.ok(!requests.some(r=>/\/nebula-[1-7]\.webp$/.test(r.url)));
         assert.ok(!requests.some(r=>batchMatch(new URL(r.url)) || article(r) || isBackground(r)));
         const started = batch.map(pattern=>page.waitForRequest(r=>pattern.test(new URL(r.url()).pathname)));
         release();

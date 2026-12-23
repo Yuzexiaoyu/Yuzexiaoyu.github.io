@@ -167,12 +167,9 @@ window.__runMermaid = async function() {
 {{/* The first home card is shared by both layouts. Native lazy loading handles the rest. */}}
 {{- if .IsHome -}}
   {{- range first 1 (partial "home/pages.html" .) -}}
-    {{- $isWorkshopCover := eq .Layout "print-catalog" -}}
     {{- with partial "helper/image" (dict "Image" .Params.image "Resources" .Resources) -}}
-      {{- $cover := . -}}
-      {{- if $isWorkshopCover }}{{ $cover = .Resource | fingerprint }}{{ end -}}
-      {{- if not (findRE "/nebula-[1-6][.]webp$" $cover.Permalink) -}}
-        <link rel="preload" as="image" href="{{ $cover.Permalink }}">
+      {{- if not (findRE "/nebula-[1-7][.]webp$" .Permalink) -}}
+        <link rel="preload" as="image" href="{{ .Permalink }}">
       {{- end -}}
     {{- end -}}
   {{- end -}}

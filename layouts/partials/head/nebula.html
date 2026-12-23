@@ -1,11 +1,15 @@
 {{- $worker := resources.Get "js/nebula-worker.js" | js.Build (dict "minify" true) | fingerprint -}}
 {{- $bootstrap := resources.Get "ts/nebula-covers.ts" | js.Build (dict "minify" true) -}}
 {{- $start := slice -}}
-{{- $pages := slice . -}}
-{{- if .IsHome }}{{ $pages = partial "home/pages.html" . }}{{ end -}}
+{{- $pages := slice -}}
+{{- if .IsHome -}}
+  {{- $pages = partial "home/pages.html" . -}}
+{{- else if ne .Layout "print-catalog" -}}
+  {{- $pages = slice . -}}
+{{- end -}}
 {{- range $pages -}}
   {{- with .Params.image -}}
-    {{- if findRE "^nebula-[1-6][.]webp$" . -}}
+    {{- if findRE "^nebula-[1-7][.]webp$" . -}}
       {{- $start = $start | append (substr . 7 1) -}}
     {{- end -}}
   {{- end -}}

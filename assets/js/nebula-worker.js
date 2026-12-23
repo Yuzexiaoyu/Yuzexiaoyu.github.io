@@ -1,7 +1,8 @@
 import {drawCarina} from './carina.js';
+import {drawRings,ringShader} from './workshop-rings.js';
 
-// Six original nebulae. WebGL 2, generated texture, one static pass.
-function createSky(canvas) {
+// Separate fragment programs share a deterministic noise texture and the same star field.
+function createRenderer(canvas,source) {
   const gl = canvas.getContext('webgl2', {antialias:false, alpha:false, depth:false, stencil:false, preserveDrawingBuffer:true});
   if (!gl) throw Error('当前设备未启用 WebGL 2');
   const program=gl.createProgram();
@@ -18,13 +19,27 @@ function createSky(canvas) {
     vec2 a=vec2((gl_VertexID<<1)&2,gl_VertexID&2);
     gl_Position=vec4(a*2.0-1.0,0.,1.);
   }`);
-  const fs=shader(gl.FRAGMENT_SHADER, `#version 300 es
+  const fs=shader(gl.FRAGMENT_SHADER,sharedShader+source);
+  gl.linkProgram(program);
+  if(!gl.getProgramParameter(program,gl.LINK_STATUS)) throw Error(gl.getShaderInfoLog(vs)+gl.getShaderInfoLog(fs)+gl.getProgramInfoLog(program));
+  gl.useProgram(program);
+  const tex=gl.createTexture(), raw=new Uint8Array(256*256*4);
+  let state=7904331;
+  for(let i=0;i<raw.length;i++){
+    state ^= state<<13; state ^= state>>>17; state ^= state<<5;
+    raw[i]=state>>>24;
+  }
+  gl.bindTexture(gl.TEXTURE_2D,tex);
+  gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.LINEAR);
+  gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,256,256,0,gl.RGBA,gl.UNSIGNED_BYTE,raw);
+  return {gl,program,tex};
+}
+
+const sharedShader=`#version 300 es
 precision highp float;
 precision highp int;
 uniform sampler2D T;
-uniform vec2 res;
-uniform int scene, lights;
-uniform vec4 coords[8];
 out vec4 frag;
 #define sat(x) clamp(x,0.,1.)
 const mat2 twist = mat2(.8,.6,-.6,.8);
@@ -102,9 +117,14 @@ vec3 stars(vec2 p,float density) {
        + field(p+22.5,258.,.28,.24+.56*density,.76)
        + field(p+12.7,445.,.21,.08+.85*density,.74);
 }
+`;
 
+const skyShader=`
+uniform vec2 res;
+uniform int scene, lights;
+uniform vec4 coords[8];
 
-// The six compositions share four turbulence passes and a star field.
+// The five nebula compositions share four turbulence passes and a star field.
 vec2 z;
 vec4 v, f, g, h;
 float starSeed, density;
@@ -289,20 +309,10 @@ void main() {
   float grain=dot(hash(gl_FragCoord.xy),vec4(.25))-.5;
   c+=grain*(.021+.083*sqrt(max(0.,c.g)));
   frag=vec4(c,1.);
-}`);
-  gl.linkProgram(program);
-  if(!gl.getProgramParameter(program,gl.LINK_STATUS)) throw Error(gl.getShaderInfoLog(vs)+gl.getShaderInfoLog(fs)+gl.getProgramInfoLog(program));
-  gl.useProgram(program);
-  const tex=gl.createTexture(), raw=new Uint8Array(256*256*4);
-  let state=7904331;
-  for(let i=0;i<raw.length;i++){
-    state ^= state<<13; state ^= state>>>17; state ^= state<<5;
-    raw[i]=state>>>24;
-  }
-  gl.bindTexture(gl.TEXTURE_2D,tex);
-  gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR);
-  gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.LINEAR);
-  gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,256,256,0,gl.RGBA,gl.UNSIGNED_BYTE,raw);
+}`;
+
+function createSky(canvas) {
+  const {gl,program,tex}=createRenderer(canvas,skyShader);
   // x, y, luminosity, halo size, RGB tint, pad.
   const flares=[
     [], // Carina uses its own stellar distribution.
@@ -334,13 +344,27 @@ void main() {
 // Encode locally, preserving the pixels and letting every existing <img> share
 // the same URL. No PNG bytes cross the network. Process visible cards first.
 let sky;
+function paint(id) {
+  if (id === 1) return drawCarina(new OffscreenCanvas(1000, 667));
+  if (id === 7) {
+    const canvas = new OffscreenCanvas(1000, 667);
+    const {gl, program, tex} = createRenderer(canvas, ringShader);
+    try {
+      drawRings(gl, program);
+      return canvas;
+    } finally {
+      gl.deleteTexture(tex);
+      gl.useProgram(null);
+      gl.deleteProgram(program);
+    }
+  }
+  return (sky ??= createSky(new OffscreenCanvas(1000, 667))).paint(id - 1);
+}
+
 let queue = Promise.resolve();
 self.onmessage = ({data: id}) => {
   queue = queue.then(async () => {
-    const canvas = id === 1
-      ? drawCarina(new OffscreenCanvas(1000, 667))
-      : (sky ??= createSky(new OffscreenCanvas(1000, 667))).paint(id - 1);
-    const blob = await canvas.convertToBlob({type: 'image/png'});
+    const blob = await paint(id).convertToBlob({type: 'image/png'});
     self.postMessage({id, blob});
-  }).catch(() => self.postMessage({error: true}));
+  }).catch(() => self.postMessage({id, error: true}));
 };

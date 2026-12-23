@@ -137,10 +137,10 @@ for (const device of ['Desktop Chrome','Pixel 7']) {
       const status = await page.evaluate(() => window.__workshopPreloadStatus);
       assert.equal(status.failures, 0, JSON.stringify(status));
       assert.equal(status.complete, true);
-      assert.equal(requests.filter(url=>/workshop-cover-layered-fish.*\.webp$/.test(url)).length,1,
-        'fish cover preload and displayed image must share one request');
-      assert.deepEqual(requests.filter(url=>url.includes('workshop-fish-pose-')),[]);
-      assert.equal(await page.locator('.home-workshop-link:visible img').count(),1);
+      const workshopCover = page.locator('.home-workshop-link:visible img');
+      assert.equal(await workshopCover.count(),1);
+      assert.match(await workshopCover.evaluate(img=>img.currentSrc),/^blob:/);
+      assert.equal(requests.filter(url=>url.endsWith('/prints/nebula-7.webp')).length,0);
       const keys = await page.evaluate(() => [...window.__workshopResources.keys()]);
       const mediaOrigin = device === 'Pixel 7' ? cdn : base;
       for (const entry of catalog.entries.filter(e=>e.status==='published')) {
@@ -432,9 +432,10 @@ test('cover completion gates workshop; a click shares a pending media request; o
   const {context,page,errors,requests} = await makePage('Desktop Chrome');
   let heldCover, heldMedia;
   try {
+    await page.addInitScript(()=>Object.defineProperty(window,'OffscreenCanvas',{value:undefined}));
     await page.route('**/*', route => {
       const url = new URL(route.request().url());
-      if (!heldCover && /workshop-cover-layered-fish.*\.webp$/.test(url.pathname)) {heldCover=route;return;}
+      if (!heldCover && url.pathname==='/prints/nebula-7.webp') {heldCover=route;return;}
       if (url.pathname === catalog.entries.at(-1).images[0].url) {heldMedia=route;return;}
       return route.continue();
     });
@@ -459,10 +460,10 @@ test('cover completion gates workshop; a click shares a pending media request; o
   } finally {await context.close();}
 });
 
-test('home keeps one fixed fish cover before and after workshop preload, including on hover', {timeout:90000}, async () => {
+test('home reuses the ring cover Blob before and after workshop preload, including on hover', {timeout:90000}, async () => {
   const {context,page,errors,requests} = await makePage('Desktop Chrome');
   const held = [];
-  const frameRequests = () => requests.filter(url=>url.includes('workshop-fish-pose-'));
+  const fallbackRequests = () => requests.filter(url=>url.endsWith('/prints/nebula-7.webp'));
   let released = false;
   try {
     // A final-phase model holds the workshop open after all catalog images finish.
@@ -476,12 +477,13 @@ test('home keeps one fixed fish cover before and after workshop preload, includi
     const card = page.locator('.home-workshop-link:visible');
     const cover = card.locator('img');
     const src = await cover.evaluate(image=>image.currentSrc);
-    assert.match(src,/workshop-cover-layered-fish\..*\.webp$/);
+    assert.match(src,/^blob:/);
+    assert.match(await cover.getAttribute('data-nebula'),/\/prints\/nebula-7\.webp$/);
+    assert.deepEqual(await cover.evaluate(img=>[img.naturalWidth,img.naturalHeight]),[1000,667]);
     await card.hover();
     await page.waitForTimeout(400);
     assert.ok(held.length, 'a remaining workshop resource must still be loading');
-    assert.equal(requests.filter(url=>/workshop-cover-layered-fish.*\.webp$/.test(url)).length,1);
-    assert.deepEqual(frameRequests(),[], 'decorative fish frames competed with workshop preloads');
+    assert.deepEqual(fallbackRequests(),[]);
     released = true;
     await Promise.all(held.map(route=>route.continue()));
     await page.waitForFunction(() => window.__workshopPreloadStatus?.complete);
@@ -490,8 +492,7 @@ test('home keeps one fixed fish cover before and after workshop preload, includi
     await page.waitForTimeout(550);
     assert.equal(await cover.count(),1);
     assert.equal(await cover.evaluate(image=>image.currentSrc),src);
-    assert.equal(requests.filter(url=>url.includes('workshop-cover-layered-fish')).length,1);
-    assert.deepEqual(frameRequests(),[], 'hover or preload completion requested another fish image');
+    assert.deepEqual(fallbackRequests(),[], 'hover or preload completion downloaded the fallback');
     const qr = await page.evaluate(url => window.__workshopResources.get(new URL(url,document.baseURI).href)?.url,
       catalog.settings.qq_image.url);
     assert.ok(catalog.settings.qq_image.url.endsWith('.webp'));
