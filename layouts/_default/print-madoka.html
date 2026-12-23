@@ -7,7 +7,7 @@
 {{ $loading := partial "workshop/madoka-pack.html" .Params.loading }}
 {{ $still := resources.Get .Params.still | fingerprint }}
 <div class="wk-topic" data-workshop="topic" data-topic="madoka" data-topic-hide-empty data-workshop-source="{{ $dataSource }}">
-  <article class="wk-topic-scene" aria-labelledby="madoka-topic-title">
+  <article class="wk-topic-scene" aria-label="{{ .Title }}">
     {{ partial "workshop/madoka-music.html" . }}
     <div class="wk-topic-wallpaper" aria-hidden="true">
       <div class="wk-topic-still" style="background-image:url('{{ $still.RelPermalink }}')" hidden></div>
@@ -19,7 +19,6 @@
         <a href="{{ "prints/" | relURL }}" data-topic-back-workshop>← 返回工坊</a>
         <button type="button" class="wk-text-link" data-topic-music-play hidden>播放配乐</button>
       </div>
-      <h1 id="madoka-topic-title">{{ .Title }}</h1>
       <p class="wk-topic-status" role="status" data-topic-background-status hidden>动态背景暂未加载，可以返回工坊后重新进入。</p>
     </div>
     {{ partial "workshop/topic-items.html" (dict "dataSource" $dataSource "topic" "madoka" "hideEmpty" true) }}

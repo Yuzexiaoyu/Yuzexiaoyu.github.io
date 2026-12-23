@@ -73,6 +73,14 @@ def replace_links(html_file, new_domain, public_dir):
         if media_base is not None and media_base.get('content') != new_domain + '/workshop/media/':
             media_base['content'] = new_domain + '/workshop/media/'
             changed = True
+
+        # 首页预加载清单与工坊卡片共用同一个 CDN 地址。
+        for cover in soup.select('[data-cover]'):
+            url = cover['data-cover']
+            rewritten = re.sub(r'^https?://yuzexiaoyu\.space/', new_domain + '/', url)
+            if rewritten != url:
+                cover['data-cover'] = rewritten
+                changed = True
         
         # 提取当前HTML文件相对于public/的路径（用于拼接相对路径）
         try:
@@ -178,7 +186,7 @@ def replace_links(html_file, new_domain, public_dir):
         # 404（onload 永不触发 → rel 不切 stylesheet → 样式/脚本整段丢失）。
         # 故按扩展名白名单放行所有非 R2 资源（.css/.js 等）。
         R2_MEDIA_EXTS = (
-            '.jpg', '.jpeg', '.png', '.gif', '.webp', '.svg', '.bmp', '.ico',
+            '.jpg', '.jpeg', '.png', '.gif', '.webp', '.avif', '.svg', '.bmp', '.ico',
             '.mp3', '.wav', '.ogg', '.m4a',
             '.mp4', '.webm', '.mov', '.avi',
             '.glb', '.pdf', '.zip', '.epub',

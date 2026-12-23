@@ -102,7 +102,8 @@ export function preloadEntireWorkshop(source: string, batch?: CatalogBatch): Pro
             if (w.__workshopScope.isWorkshop(url.href)) addTopic(url.pathname);
           });
           // Templates hold topic/detail media, not images displayed on the catalog.
-          root.querySelectorAll('img[src]').forEach(image => prioritizeImage(image.getAttribute('src')));
+          root.querySelectorAll('img[data-cover], img[src]').forEach(image =>
+            prioritizeImage(image.getAttribute('data-cover') || image.getAttribute('src')));
           const hidden = root.getAttribute('data-catalog-hidden')?.split(' ') ?? [];
           for (const entry of catalogEntries(catalog.entries.filter(entry => entry.status === 'published'), hidden)) {
             prioritizeImage(entry.images[0]?.url);

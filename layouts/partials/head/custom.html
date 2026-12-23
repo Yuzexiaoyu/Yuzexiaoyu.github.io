@@ -154,21 +154,15 @@ window.__runMermaid = async function() {
 };
 </script>
 
-{{- $avatarUrl := "" -}}
-{{- with .Site.Params.sidebar.avatar -}}
-  {{- $a := partial "helper/image" (dict "Image" . "Resources" resources) -}}
-  {{- if $a -}}
-    {{- if eq (printf "%T" $a) "string" -}}
-      {{- $avatarUrl = $a -}}
-    {{- else -}}
-      {{- $avatarUrl = $a.Permalink -}}
+{{/* The header and sidebar already share the avatar URL. Inline only the small tab icon. */}}
+{{- if not .Site.Params.favicon -}}
+  {{- with partial "helper/image" (dict "Image" .Site.Params.sidebar.avatar "Resources" resources) -}}
+    {{- if .Width -}}
+      {{- $icon := .Resource.Fill "32x32 webp q85" -}}
+      <link rel="icon" type="image/webp" sizes="32x32" href="{{ printf "data:image/webp;base64,%s" ($icon.Content | base64Encode) | safeURL }}">
     {{- end -}}
   {{- end -}}
 {{- end -}}
-{{/* 头像保持默认预载优先级，给关键脚本和样式留出带宽。 */}}
-{{- if and $avatarUrl (not $isWorkshop) }}
-<link rel="preload" as="image" href="{{ $avatarUrl }}">
-{{- end }}
 
 {{/* The first home card is shared by both layouts. Native lazy loading handles the rest. */}}
 {{- if .IsHome -}}

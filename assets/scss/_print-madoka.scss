@@ -2,14 +2,6 @@ body.template-workshop {
   [data-topic="madoka"] {
     --topic-bg: #180e2b;
 
-    #madoka-topic-title {
-      margin: 20px 0 0;
-      color: #fff1df;
-      font-family: "Songti SC", "Noto Serif CJK SC", SimSun, serif;
-      font-size: clamp(24px, 4vw, 40px);
-      text-shadow: 0 2px 12px #17091e;
-    }
-
     .wk-topic-wallpaper { background: #180e2b; }
     .wk-topic-still { background-position: center; }
     .wk-topic-wallpaper > iframe[data-topic-background] {

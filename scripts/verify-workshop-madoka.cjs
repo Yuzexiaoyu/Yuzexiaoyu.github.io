@@ -13,6 +13,7 @@ const musicPath = '/prints/madoka/sis-puella-magica.m4a';
 const loaderFile = /\/prints\/madoka\/Carrousel-Compact\.[a-f\d]+\.bin$/;
 const backgroundFile = /\/prints\/madoka\/Requiem-Luna-IV-4K-Compact\.[a-f\d]+\.bin$/;
 const stillFile = /\/prints\/madoka\/Requiem-Luna-IV-Still\.[a-f\d]+\.webp$/;
+const expeditionCover = /\/prints\/expedition-33\/dusk33-cover\.[a-f\d]+\.avif$/;
 let browser;
 before(async () => {browser=await chromium.launch({channel:process.env.BROWSER_CHANNEL || 'chrome'});});
 after(async () => {await browser?.close();});
@@ -144,6 +145,13 @@ test('Madoka uses the same entrance card geometry as Expedition on desktop and m
       await page.goto(catalog,{waitUntil:'domcontentloaded'});
       const cards = page.locator('[data-workshop-topic-link]');
       await cards.last().waitFor({state:'visible'});
+      for (const image of await cards.locator('img').all()) {
+        const size = await image.evaluate(async img => {
+          await img.decode();
+          return [img.naturalWidth,img.naturalHeight];
+        });
+        assert.deepEqual(size,[814,720]);
+      }
       const geometry = await cards.evaluateAll(cards=>cards.map(card=>{
         const image = card.querySelector('.wk-card-image');
         const title = card.querySelector('.wk-card-info');
@@ -197,10 +205,11 @@ for (const [name,path,loader] of [
   const held = new Promise(resolve=>{release=resolve;});
   const images = [];
   page.on('request',r=>{
-    // The catalog warms its shared Dusk card via fetch on either topic.
-    // Using it as a wallpaper would trigger a separate image request.
+    // The small card can warm via fetch. Neither the card nor the full-size
+    // fallback should be displayed while the dynamic scene is ready.
     if (/\/intro-(wide|tall)\b/.test(r.url()) || stillFile.test(r.url()) ||
-        (r.resourceType()==='image' && r.url().endsWith('/dusk33-cover.webp'))) images.push(r.url());
+        r.url().endsWith('/dusk33-cover.webp') ||
+        (r.resourceType()==='image' && expeditionCover.test(r.url()))) images.push(r.url());
   });
   try {
     await watchMeter(page);
@@ -274,7 +283,7 @@ test('catalog prepares a paused intro and reuses its live sandbox when supported
     assert.equal(await page.locator(intro).getAttribute('src'),null);
     assert.equal(await page.locator(backdrop).evaluate(el=>el.classList.contains('is-ready')),true);
     const firstMode=await scene(page).getAttribute('data-clock-mode');
-    await page.locator('#madoka-topic-title').click();
+    await page.getByRole('article',{name:'魔法少女小圆专题',exact:true}).click();
     await page.frameLocator(backdrop).locator('#garden:not([data-clock-mode="'+firstMode+'"])').waitFor();
     await page.mouse.move(1155,410,{steps:6});
     await page.mouse.click(1155,410);
@@ -369,11 +378,10 @@ test('home never warms Madoka assets; catalog waits for its critical covers', {t
     assert.equal(await page.evaluate(()=>!!window.swup.cache.get('/prints/madoka/')),true);
     await page.waitForTimeout(300);
     assert.deepEqual(requests,[],'home must not warm the Madoka intro, backdrop or still');
-    const cover='/prints/expedition-33/dusk33-cover.webp';
-    await page.route(url=>url.pathname===cover,async route=>{
+    await page.route(expeditionCover,async route=>{
       await held;await route.continue().catch(()=>{});
     });
-    await Promise.all([page.waitForRequest(url=>new URL(url.url()).pathname===cover),page.goto(catalog,{waitUntil:'domcontentloaded'})]);
+    await Promise.all([page.waitForRequest(expeditionCover),page.goto(catalog,{waitUntil:'domcontentloaded'})]);
     await page.locator('[data-workshop-topic-link="madoka"]').waitFor();
     assert.deepEqual(requests,[]);
     const preload=page.waitForResponse(loaderFile);
@@ -660,6 +668,7 @@ test('Madoka has no side mask or empty label, but still displays assigned produc
     await page.goto(topic,{waitUntil:'domcontentloaded'});
     await catalogReady();
     assert.equal(await unmasked(),true);
+    assert.equal(await page.locator('.wk-topic-inner h1').count(),0);
     assert.equal(await page.getByText('暂无上架物品',{exact:true}).count(),0);
     const snapshot=await (await page.request.get(base+'/workshop/catalog.json')).json();
     const item={...snapshot.entries.find(entry=>entry.status==='published'),name:'小圆专题测试物品',topic:'madoka'};

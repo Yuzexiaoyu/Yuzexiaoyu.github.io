@@ -1,0 +1,6 @@
+{{- $cover := (resources.Get .cover | fingerprint).Permalink -}}
+<div class="wk-card-image">
+  <img data-cover="{{ $cover }}" width="814" height="720" alt="" decoding="async"
+       {{ if .priority }}loading="eager" fetchpriority="high"{{ else }}loading="lazy"{{ end }}>
+  <noscript><img src="{{ $cover }}" width="814" height="720" alt=""></noscript>
+</div>

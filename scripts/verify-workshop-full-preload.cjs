@@ -13,7 +13,12 @@ const expeditionIntro = /^\/prints\/expedition-33\/PetalFarewell\.[a-f\d]+\.html
 const topicPoster = /\/prints\/(?:madoka|expedition-33)\/intro-(?:wide|tall)\b/;
 const topicAudio = '/prints/expedition-33/lumiere-aac-v3.m4a';
 const catalog = JSON.parse(fs.readFileSync(path.join(root, 'workshop/catalog.json')));
-const mime = {'.html':'text/html','.js':'text/javascript','.css':'text/css','.json':'application/json','.webp':'image/webp','.png':'image/png','.jpg':'image/jpeg','.svg':'image/svg+xml','.mp4':'video/mp4','.webm':'video/webm','.m4a':'audio/mp4','.mp3':'audio/mpeg','.glb':'model/gltf-binary','.woff2':'font/woff2'};
+const catalogHTML = fs.readFileSync(path.join(root,'prints/index.html'),'utf8');
+const expeditionCover = catalogHTML.match(/\/prints\/expedition-33\/dusk33-cover\.[a-f0-9]+\.avif/)?.[0];
+const madokaCover = catalogHTML.match(/\/prints\/madoka\/cover\.[a-f0-9]+\.avif/)?.[0];
+assert.ok(expeditionCover, 'missing fingerprinted Expedition cover');
+assert.ok(madokaCover, 'missing fingerprinted Madoka cover');
+const mime = {'.html':'text/html','.js':'text/javascript','.css':'text/css','.json':'application/json','.webp':'image/webp','.avif':'image/avif','.png':'image/png','.jpg':'image/jpeg','.svg':'image/svg+xml','.mp4':'video/mp4','.webm':'video/webm','.m4a':'audio/mp4','.mp3':'audio/mpeg','.glb':'model/gltf-binary','.woff2':'font/woff2'};
 let server, browser;
 let streamBarrier, videoBarrier, coverOrigin;
 before(async () => {
@@ -25,6 +30,8 @@ before(async () => {
     if (!fs.existsSync(file)) {res.writeHead(404).end();return;}
     const size = fs.statSync(file).size;
     const headers = {'Content-Type':mime[path.extname(file)] || 'application/octet-stream','Cache-Control':'public, max-age=3600','Accept-Ranges':'bytes'};
+    // A cached response would hide a second request from the same origin.
+    if (coverOrigin && [expeditionCover,madokaCover].includes(pathname)) headers['Cache-Control'] = 'no-store';
     if (coverOrigin && pathname === '/workshop/catalog.json') {
       const json = fs.readFileSync(file,'utf8').replaceAll('"/workshop/media/', '"'+coverOrigin+'/workshop/media/');
       res.writeHead(200,headers).end(json);
@@ -32,9 +39,8 @@ before(async () => {
     }
     if (coverOrigin && pathname.endsWith('/')) {
       const html = fs.readFileSync(file,'utf8').replaceAll(base+'/workshop/media/',coverOrigin+'/workshop/media/')
-        .replaceAll(base+'/prints/expedition-33/dusk33-cover.webp',coverOrigin+'/prints/expedition-33/dusk33-cover.webp')
-        .replace(new RegExp(base.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')+'/prints/madoka/cover\\.[a-f0-9]+\\.webp','g'),
-          match => coverOrigin + new URL(match).pathname);
+        .replaceAll(base+expeditionCover,coverOrigin+expeditionCover)
+        .replaceAll(base+madokaCover,coverOrigin+madokaCover);
       res.writeHead(200,headers).end(html);
       return;
     }
@@ -229,21 +235,79 @@ async function checkImageTransfers(verify) {
   }
 }
 
-test('direct catalog entry reuses every CORS cover without a Vary: Origin revalidation', async () => {
+async function checkTopicCovers(page,hits) {
+  const images = await page.locator('[data-workshop-topic-link] img').evaluateAll(images =>
+    Promise.all(images.map(async image => {
+      await image.decode();
+      return {
+        url: image.dataset.cover,
+        shared: image.currentSrc === window.__workshopResources.get(image.dataset.cover)?.url,
+        size: [image.naturalWidth,image.naturalHeight],
+        declared: [Number(image.getAttribute('width')),Number(image.getAttribute('height'))]
+      };
+    })));
+  assert.deepEqual(images.map(image => image.url),[coverOrigin+expeditionCover,coverOrigin+madokaCover]);
+  for (const image of images) {
+    assert.ok(image.shared,image.url);
+    assert.deepEqual(image.size,[814,720]);
+    assert.deepEqual(image.declared,image.size);
+    const path = new URL(image.url).pathname;
+    assert.deepEqual(hits.filter(hit => hit[0] === path),[[path,base,undefined]]);
+  }
+}
+
+test('home queues catalog covers without speculative image loads and reuses them on navigation', async () => {
+  await checkImageTransfers(async (page,hits) => {
+    await page.goto(base+'/');
+    const covers = await page.locator('template[data-workshop-covers]').evaluate(template => {
+      // Firefox can request images inside a template before the queue starts.
+      if (template.content.querySelector('img[src], [srcset]')) throw new Error('Fetchable cover in home template');
+      return [...template.content.querySelectorAll('[data-cover]')].map(item => item.dataset.cover);
+    });
+    assert.ok(covers.includes(coverOrigin+expeditionCover));
+    assert.ok(covers.some(url => url.startsWith(coverOrigin+'/workshop/media/')));
+    await page.waitForFunction(() => window.__workshopScope.catalogImagesReady);
+    const cached = await page.evaluate(urls => urls.map(url => window.__workshopResources.get(url)?.url), covers);
+    for (const src of cached) assert.match(src,/^blob:/);
+    await page.evaluate(() => window.swup.navigate('/prints/'));
+    await page.locator('[data-workshop-item]').first().waitFor();
+    await checkTopicCovers(page,hits);
+    const images = await page.locator('[data-catalog-grid] .wk-card-image img').evaluateAll(images => images.map(img => img.src));
+    for (const [index,url] of covers.entries()) {
+      assert.ok(images.includes(cached[index]),url);
+      const path = new URL(url).pathname;
+      assert.deepEqual(hits.filter(hit => hit[0] === path), [[path,base,undefined]]);
+    }
+  });
+});
+
+test('direct catalog entry downloads each topic cover once even with no-store', async () => {
   await checkImageTransfers(async (page,hits) => {
     await page.goto(base+'/prints/');
     await page.waitForFunction(()=>window.__workshopScope.catalogImagesReady);
-    const covers = await page.locator('[data-catalog-grid] .wk-card-image img').evaluateAll(async images =>
+    await checkTopicCovers(page,hits);
+    const covers = await page.locator('[data-catalog-entries] .wk-card-image img').evaluateAll(async images =>
       Promise.all(images.map(async image=>{
         await image.decode();
         return {path:new URL(image.src).pathname,cached:window.__workshopResources.get(image.src)?.url};
       })));
-    assert.equal(covers.length,3);
+    assert.equal(covers.length,1);
     for (const {path,cached} of covers) {
       assert.match(cached,/^blob:/);
       assert.deepEqual(hits.filter(hit=>hit[0]===path),[[path,base,undefined]]);
     }
   });
+});
+
+test('direct catalog still displays both topic covers without JavaScript', async () => {
+  const page = await browser.newPage({javaScriptEnabled:false});
+  try {
+    await page.goto(base+'/prints/');
+    const covers = page.locator('[data-workshop-topic-link] img:visible');
+    assert.deepEqual(await covers.evaluateAll(images => images.map(image => new URL(image.src).pathname)),
+      [expeditionCover,madokaCover]);
+    for (const image of await covers.all()) await image.evaluate(img => img.decode());
+  } finally { await page.close(); }
 });
 
 test('direct detail entry shares every gallery image with its poster and the background queue', async () => {
@@ -438,7 +502,7 @@ test('home keeps one fixed fish cover before and after workshop preload, includi
 
 test('failed catalog HTML still waits for the first covers before starting topics', {timeout:30000}, async () => {
   const {context,page,errors,requests} = await makePage('Desktop Chrome');
-  const cover = '/prints/expedition-33/dusk33-cover.webp';
+  const cover = expeditionCover;
   let release;
   const held = new Promise(resolve=>{release=resolve;});
   try {
@@ -470,7 +534,8 @@ for (const entryPath of ['/', '/prints/']) {
     const {context,page,errors,requests} = await makePage('Desktop Chrome');
     const visible = catalog.entries.filter(entry => entry.status==='published' && !entry.topic_only);
     const covers = new Set(visible.map(entry => entry.images[0].url));
-    covers.add('/prints/expedition-33/dusk33-cover.webp');
+    covers.add(expeditionCover);
+    covers.add(madokaCover);
     const heldPath = visible[1].images[0].url;
     const held = [];
     let released = false;

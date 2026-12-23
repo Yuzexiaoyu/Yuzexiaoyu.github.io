@@ -153,6 +153,14 @@ async function ready(page, targets) {
         await page.goto(base+'/', {waitUntil:'domcontentloaded'});
         const targets = await expected(page);
         await ready(page,targets);
+        const icon = await page.locator('link[rel~="icon"]').evaluate(async link => {
+          const image = new Image();
+          image.src = link.href;
+          await image.decode();
+          return [image.src.startsWith('data:image/'), image.naturalWidth, image.naturalHeight];
+        });
+        assert.deepEqual(icon,[true,32,32]);
+        assert.deepEqual(requests.filter(r=>r.url.includes('/image/fish.')).map(r=>new URL(r.url).pathname),['/image/fish.webp']);
         const state = await page.evaluate(() => ({audit:window.__preloadAudit,avatarComplete:document.querySelector('img[src*="fish"]').complete,state:document.readyState,loaderHidden:document.querySelector('#page-loader').classList.contains('hidden')}));
         assert.equal(state.avatarComplete,false);
         assert.equal(state.state,'interactive');
@@ -175,7 +183,7 @@ async function ready(page, targets) {
         /^\/workshop\/catalog\.json$/,
         /^\/prints\/$/,
         /^\/workshop\/media\/[^/]+\.webp$/,
-        /^\/prints\/expedition-33\/dusk33-cover\.webp$/
+        /^\/prints\/expedition-33\/dusk33-cover\.[a-f0-9]+\.avif$/
       ];
       const batchMatch = url => batch.some(pattern => pattern.test(url.pathname));
       try {
@@ -209,8 +217,8 @@ async function ready(page, targets) {
         const cardCovers = await page.evaluate(()=>{
           const html = window.swup.cache.get('/prints/').html;
           const catalog = new DOMParser().parseFromString(html,'text/html');
-          return [...catalog.querySelectorAll('[data-workshop="catalog"] .wk-card-image img[src][loading="eager"]')]
-            .map(img=>new URL(img.getAttribute('src'),location.href).pathname);
+          return [...catalog.querySelectorAll('[data-workshop="catalog"] .wk-card-image > img[loading="eager"]')]
+            .map(img=>new URL(img.dataset.cover || img.getAttribute('src'),location.href).pathname);
         });
         assert.deepEqual(initial.slice(3).sort(),cardCovers.sort());
         assert.deepEqual(errors,[]);

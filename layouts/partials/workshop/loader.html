@@ -1,12 +1,13 @@
 {{- $workshop := resources.Get "ts/print-workshop.ts" | js.Build (dict "minify" hugo.IsProduction) | fingerprint -}}
 {{- $topic := resources.Get "ts/workshop-topic.ts" | js.Build (dict "minify" hugo.IsProduction) -}}
 {{- $dataSource := .Site.Params.workshop.dataSource | default "static" -}}
-{{ if eq .Layout "print-catalog" }}
-  {{ with .Site.GetPage "/page/expedition-33" }}
-    <link rel="preload" as="image" crossorigin="anonymous" href="{{ .Params.cover | absURL }}" fetchpriority="high">
-  {{ end }}
-{{ end }}
-<script>{{ $topic.Content | safeJS }}</script>
+{{- $leadCover := "" -}}
+{{- if eq .Layout "print-catalog" -}}
+  {{- with .Site.GetPage "/page/expedition-33" -}}
+    {{- $leadCover = (resources.Get .Params.cover | fingerprint).Permalink -}}
+  {{- end -}}
+{{- end -}}
+<script{{ with $leadCover }} data-cover="{{ . }}"{{ end }}>{{ $topic.Content | safeJS }}</script>
 <script id="workshop-loader">
 (function(){
   var source = {{ $workshop.RelPermalink | jsonify | safeJS }};

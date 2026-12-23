@@ -62,7 +62,7 @@ jobs:
             --size-only \
             --exclude "*" \
             --include "*.jpg" --include "*.jpeg" --include "*.png" \
-            --include "*.gif" --include "*.webp" --include "*.svg" \
+            --include "*.gif" --include "*.webp" --include "*.avif" --include "*.svg" \
             --include "*.bmp" --include "*.ico" \
             --include "*.mp3" --include "*.wav" --include "*.ogg" --include "*.m4a" \
             --include "*.mp4" --include "*.webm" --include "*.mov" --include "*.avi" \

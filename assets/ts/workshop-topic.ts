@@ -8,6 +8,10 @@ let mounted: HTMLElement | null = null;
 let controller: AbortController | undefined;
 let catalog: {root: HTMLElement; events: AbortController} | undefined;
 
+// Start the direct catalog visit in the head, using the same promise as the card.
+const leadCover = (document.currentScript as HTMLScriptElement | null)?.dataset.cover;
+if (leadCover) void warmResource(leadCover, {priority: 'high'});
+
 // This module is already in the head, before the full workshop bundle arrives.
 // Keep the first attempts so the regular queue can retry each failure just once.
 function startCatalogPreload() {
@@ -16,8 +20,8 @@ function startCatalogPreload() {
   if (!template || !w.swup?.preload || w.__workshopPreloadStatus?.complete) return;
   const page: Promise<{html: string} | undefined> = w.swup.preload('/prints/').catch(() => undefined);
   const covers = new Map<string, Promise<string>>();
-  template.content.querySelectorAll('img[src]').forEach(image => {
-    const key = originalResource(image.getAttribute('src')!);
+  template.content.querySelectorAll<HTMLElement>('[data-cover]').forEach(item => {
+    const key = originalResource(item.dataset.cover!);
     covers.set(key, warmResource(key));
   });
   return {page, covers};
@@ -37,8 +41,22 @@ function warmTopicPage(card: HTMLAnchorElement) {
   }).catch(() => {});
 }
 
+function loadCatalogCovers(root: HTMLElement) {
+  const critical: Promise<void>[] = [];
+  // Share the queue's fetch even on a direct visit with the HTTP cache disabled.
+  // Non-critical cards can finish independently of the intro warmup.
+  root.querySelectorAll<HTMLImageElement>('img[data-cover], img[fetchpriority="high"]').forEach(image => {
+    const url = image.dataset.cover;
+    const high = image.getAttribute('fetchpriority') === 'high';
+    const bound = url
+      ? warmResource(url, {priority: high ? 'high' : 'auto'}).catch(() => url).then(src => { image.src = src; })
+      : Promise.resolve();
+    if (high) critical.push(bound.then(() => image.decode()).catch(() => {}));
+  });
+  return Promise.all(critical);
+}
+
 function afterCatalogCovers(root: HTMLElement, signal: AbortSignal, ready: () => void) {
-  const covers = [...root.querySelectorAll<HTMLImageElement>('img[fetchpriority="high"]')];
   let settled = false, requested = false;
   let pending: number | undefined;
   const idle = typeof window.requestIdleCallback === 'function';
@@ -61,7 +79,7 @@ function afterCatalogCovers(root: HTMLElement, signal: AbortSignal, ready: () =>
     if (idle) cancelIdleCallback(pending);
     else clearTimeout(pending);
   }, {once:true});
-  void Promise.all(covers.map(image => image.decode().catch(() => {}))).then(() => {
+  void loadCatalogCovers(root).then(() => {
     settled = true;
     schedule();
   });
@@ -76,7 +94,7 @@ function prepareCatalog(root: HTMLElement) {
   primeTopicMusic(root, signal);
 
   const introCards = [...cards].filter(card => card.dataset.topicIntroPreload);
-  if (introCards.length) afterCatalogCovers(root, signal, () => {
+  afterCatalogCovers(root, signal, () => {
     for (const card of introCards) {
       void prepareTopicIntro(card, signal, 'low', true).catch(() => {});
       warmTopicPage(card);

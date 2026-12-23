@@ -630,7 +630,6 @@ for (const device of ['Desktop Chrome', 'Pixel 7']) {
         const itemCovers = snapshot.entries.filter(entry => entry.topic === 'expedition-33' && entry.status === 'published')
           .slice(0, 2).map(entry => new URL(entry.images[0].url, base).pathname);
         assert.equal(itemCovers.length, 2);
-        const topicCover = '/prints/expedition-33/dusk33-cover.webp';
         if (fromHome) {
           await page.goto(base + '/');
           await page.waitForFunction(() => window.swupReady && window.__workshopScope.catalogImagesReady);
@@ -638,6 +637,11 @@ for (const device of ['Desktop Chrome', 'Pixel 7']) {
         } else {
           await page.goto(base + '/prints/');
         }
+        const topicCover = await page.locator('[data-catalog-topic] img').evaluate(async image => {
+          await image.decode();
+          return new URL(window.__workshopResourceOriginals.get(image.currentSrc) ?? image.currentSrc).pathname;
+        });
+        assert.match(topicCover, /^\/prints\/expedition-33\/dusk33-cover\.[a-f0-9]+\.avif$/);
         const item = page.locator('[data-catalog-entries] [data-workshop-item] img').first();
         const itemCover = await item.evaluate(async image => {
           await image.decode();

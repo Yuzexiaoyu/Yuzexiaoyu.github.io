@@ -144,6 +144,8 @@ export function clearResource(element: Element, attribute = 'src'): void {
 
 // Called before Swup inserts the target DOM, preventing parser-triggered duplicates.
 w.__reuseWorkshopResources = (root: ParentNode) => {
+  // Swup parses with scripting disabled, so noscript fallbacks become real images.
+  root.querySelectorAll('.wk-card-image > noscript').forEach(element => element.remove());
   root.querySelectorAll('img[src], audio[src], video[src], video[poster]').forEach(element => {
     for (const attribute of ['src', 'poster']) {
       const url = element.getAttribute(attribute);

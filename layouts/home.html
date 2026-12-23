@@ -11,15 +11,15 @@
 {{ end }}
 
 {{ define "main" }}
-    {{- /* Inert until the visible home covers are ready. The normal media rewrite
-          also rewrites these URLs when the site is published. */ -}}
+    {{- /* Firefox can preload img[src] even inside a template. Keep these URLs
+          as data until the workshop queue starts after the visible covers. */ -}}
     {{- if and (eq (.Site.Params.workshop.dataSource | default "static") "static") (fileExists "static/workshop/catalog.json") }}
         {{- $snapshot := readFile "static/workshop/catalog.json" | transform.Unmarshal -}}
         <template data-workshop-covers>
             {{- range partial "workshop/catalog-leads.html" (dict "entries" $snapshot.entries "hidden" (.Site.Params.workshop.hiddenCatalogEntries | default slice)) }}
-                {{- range first 1 .images }}<img src="{{ (strings.TrimPrefix "/" .url) | absURL }}" alt="">{{ end -}}
+                {{- range first 1 .images }}<span data-cover="{{ (strings.TrimPrefix "/" .url) | absURL }}"></span>{{ end -}}
             {{- end }}
-            {{- with .Site.GetPage "/page/expedition-33" }}<img src="{{ .Params.cover | absURL }}" alt="">{{ end -}}
+            {{- with .Site.GetPage "/page/expedition-33" }}<span data-cover="{{ (resources.Get .Params.cover | fingerprint).Permalink }}"></span>{{ end -}}
         </template>
     {{- end }}
     {{- $pages := partial "home/pages.html" . -}}
